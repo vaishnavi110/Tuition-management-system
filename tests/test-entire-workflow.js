@@ -940,9 +940,70 @@ async function runTestSuite() {
     );
 
     // -------------------------------------------------------------------------
-    // 18. Automated Teardown of Temporary Test Users
+    // 18. Security Hardening, RBAC, Ownership (IDOR) & Upload Checks
     // -------------------------------------------------------------------------
-    console.log('\n--- 18. Automated Teardown of Temporary Test Users ---');
+    console.log('\n--- 18. Security Hardening, RBAC, Ownership & Upload Checks ---');
+
+    const healthResp = await fetch('http://localhost:5000/api/health');
+    assert(healthResp.headers.get('x-content-type-options') === 'nosniff', 'API sets X-Content-Type-Options: nosniff');
+    assert(healthResp.headers.get('x-frame-options') === 'DENY', 'API sets X-Frame-Options: DENY');
+    assert(!healthResp.headers.get('x-powered-by'), 'API removes X-Powered-By header');
+
+    const studentAllLogsRes = await request('GET', '/logs/all', null, studentToken);
+    assert(studentAllLogsRes.status === 403, 'Student cannot access Admin /api/logs/all (HTTP 403)');
+
+    const studentSubmitLogRes = await request('POST', '/logs/submit', {
+      sessionId: targetSession.id,
+      startTime: '17:00',
+      endTime: '18:00',
+      topicsCovered: 'Unauthorized log attempt'
+    }, studentToken);
+    assert(studentSubmitLogRes.status === 403, 'Student cannot submit class logs on /api/logs/submit (HTTP 403)');
+
+    const studentDirectoryRosterRes = await request('GET', '/schedule/students', null, studentToken);
+    assert(studentDirectoryRosterRes.status === 403, 'Student cannot list enrolled students roster (HTTP 403)');
+
+    const unauthOrderRes = await request('POST', '/payment/create-order', { amount: 500 });
+    assert(unauthOrderRes.status === 401, 'Unauthenticated /api/payment/create-order is rejected (HTTP 401)');
+
+    const unauthVerifyRes = await request('POST', '/payment/verify', { amount: 500 });
+    assert(unauthVerifyRes.status === 401, 'Unauthenticated /api/payment/verify is rejected (HTTP 401)');
+
+    const unauthResetRes = await request('POST', '/payment/reset-demo', {});
+    assert(unauthResetRes.status === 401, 'Unauthenticated /api/payment/reset-demo is rejected (HTTP 401)');
+
+    const otherTeacherRecRes = await request('PATCH', `/schedule/sessions/${targetSession.id}/recording`, {
+      recordingUrl: 'https://example.com/other-teacher'
+    }, bioTeacherToken);
+    assert(otherTeacherRecRes.status === 403, 'Teacher cannot modify another teacher session recording (HTTP 403)');
+
+    const otherTeacherLogRes = await request('POST', '/logs/submit', {
+      sessionId: targetSession.id,
+      startTime: '17:00',
+      endTime: '18:00',
+      topicsCovered: 'Cross-teacher log test'
+    }, bioTeacherToken);
+    assert(otherTeacherLogRes.status === 403, 'Teacher cannot submit log for another teacher session (HTTP 403)');
+
+    const otherStudentHwRes = await request('POST', `/homework/${createdHwId}/submit`, {
+      imageData: sampleTinyPng
+    }, freshStudentToken);
+    assert(otherStudentHwRes.status === 403, 'Student cannot submit homework assigned to another student (HTTP 403)');
+
+    const otherStudentAttRes = await request('GET', `/attendance/session/${targetSession.id}`, null, freshStudentToken);
+    assert(otherStudentAttRes.status === 403, 'Student cannot read attendance telemetry of another student session (HTTP 403)');
+
+    const svgUploadRes = await request('POST', '/homework', {
+      sessionId: targetSession.id,
+      title: 'SVG XSS Block Check',
+      teacherImageData: 'data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciPjwvc3ZnPg=='
+    }, teacherToken);
+    assert(svgUploadRes.status === 400, 'SVG data URI upload is blocked cleanly (HTTP 400)');
+
+    // -------------------------------------------------------------------------
+    // 19. Automated Teardown of Temporary Test Users
+    // -------------------------------------------------------------------------
+    console.log('\n--- 19. Automated Teardown of Temporary Test Users ---');
     let cleanupSuccess = 0;
     for (const userId of createdTestUserIds) {
       try {

@@ -1,4 +1,5 @@
 const prisma = require('../prisma');
+const { isSessionOwnerOrAdmin } = require('../middleware/authMiddleware');
 
 // In-memory fallback data store covering LKG through 12th Standard
 let GRADES = [
@@ -440,6 +441,29 @@ const createSession = async (req, res) => {
   res.status(201).json({ message: '1-on-1 Class scheduled successfully', session: newSession });
 };
 
+const authorizeSessionMutation = async (reqUser, sessionId) => {
+  try {
+    const existing = await prisma.session.findUnique({
+      where: { id: sessionId },
+      include: { teacher: true, student: true }
+    });
+    if (existing) {
+      if (!isSessionOwnerOrAdmin(reqUser, existing)) {
+        return { allowed: false, status: 403, error: 'Access forbidden: you can only modify your own scheduled sessions.' };
+      }
+      return { allowed: true, dbSession: existing };
+    }
+  } catch (err) {
+    console.warn('Prisma authorizeSessionMutation notice:', err.message);
+  }
+
+  const memSession = SESSIONS.find(s => s.id === sessionId);
+  if (memSession && !isSessionOwnerOrAdmin(reqUser, memSession)) {
+    return { allowed: false, status: 403, error: 'Access forbidden: you can only modify your own scheduled sessions.' };
+  }
+  return { allowed: true, memSession };
+};
+
 const rescheduleSession = async (req, res) => {
   const { id } = req.params;
   const { date, startTime, endTime, meetLink } = req.body;
@@ -454,6 +478,11 @@ const rescheduleSession = async (req, res) => {
     return res.status(400).json({ 
       error: 'Invalid class time: End time must be strictly later than start time.' 
     });
+  }
+
+  const authCheck = await authorizeSessionMutation(req.user, id);
+  if (!authCheck.allowed) {
+    return res.status(authCheck.status).json({ error: authCheck.error });
   }
 
   try {
@@ -491,6 +520,11 @@ const rescheduleSession = async (req, res) => {
 const cancelSession = async (req, res) => {
   const { id } = req.params;
 
+  const authCheck = await authorizeSessionMutation(req.user, id);
+  if (!authCheck.allowed) {
+    return res.status(authCheck.status).json({ error: authCheck.error });
+  }
+
   try {
     const updated = await prisma.session.update({
       where: { id },
@@ -514,6 +548,11 @@ const cancelSession = async (req, res) => {
 const updateSessionRecording = async (req, res) => {
   const { id } = req.params;
   const { recordingUrl } = req.body;
+
+  const authCheck = await authorizeSessionMutation(req.user, id);
+  if (!authCheck.allowed) {
+    return res.status(authCheck.status).json({ error: authCheck.error });
+  }
 
   try {
     const updated = await prisma.session.update({

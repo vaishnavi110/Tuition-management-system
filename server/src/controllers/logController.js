@@ -1,5 +1,6 @@
 const prisma = require('../prisma');
 const { SESSIONS } = require('./scheduleController');
+const { isSessionOwnerOrAdmin } = require('../middleware/authMiddleware');
 
 // In-memory fallback logs store
 let CLASS_LOGS = [
@@ -155,10 +156,13 @@ const submitClassLog = async (req, res) => {
       // Find or check session
       const existingSession = await prisma.session.findUnique({
         where: { id: sessionId },
-        include: { student: { include: { grade: true } } }
+        include: { teacher: true, student: { include: { grade: true } } }
       });
 
       if (existingSession) {
+        if (!isSessionOwnerOrAdmin(req.user, existingSession)) {
+          return res.status(403).json({ error: 'Access forbidden: you can only log classes assigned to you.' });
+        }
         const rate = existingSession.savedStudentRate || existingSession.student?.grade?.studentHourlyRate || studentHourlyRate;
         const teachRate = existingSession.savedTeacherRate || existingSession.student?.grade?.teacherHourlyRate || teacherHourlyRate;
         const finalBillable = isPresent ? Number((rawDuration * rate).toFixed(2)) : 0.0;

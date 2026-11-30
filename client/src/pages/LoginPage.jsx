@@ -138,7 +138,8 @@ export default function LoginPage() {
             </Link>
           </div>
 
-          {/* Demo Testing Section */}
+          {/* Demo Testing Section (hidden in production builds unless VITE_ENABLE_DEMO_MODE=true) */}
+          {(!import.meta.env.PROD || import.meta.env.VITE_ENABLE_DEMO_MODE === 'true') && (
           <div className="mt-8 pt-6 border-t border-slate-100">
             <p className="text-[11px] font-bold uppercase tracking-wider text-slate-400 text-center mb-3">
               Demo Access &bull; Select Role
@@ -172,6 +173,7 @@ export default function LoginPage() {
               </button>
             </div>
           </div>
+          )}
 
         </div>
       </div>

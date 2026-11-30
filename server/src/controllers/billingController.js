@@ -390,16 +390,17 @@ const getMyStudentInvoice = async (req, res) => {
     );
 
     if (!myInvoice) {
-      myInvoice = invoices[0] || {
+      myInvoice = {
         id: `inv-${studentId}-${year}-${month}`,
         invoiceNumber: `INV-${year}${String(month).padStart(2, '0')}-001`,
+        studentId,
         studentName: studentName || 'Student',
         grade: 'Grade 10 (Board)',
         hourlyRate: 400,
         attendedHours: 0.0,
         completedClassesCount: 0,
         totalAmount: 0,
-        status: 'PAID',
+        status: 'UNPAID',
         month: Number(month),
         year: Number(year)
       };

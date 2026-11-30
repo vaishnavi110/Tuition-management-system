@@ -18,8 +18,8 @@ router.get('/grades', getGrades);
 router.post('/grades', verifyToken, requireRole('ADMIN'), createGrade);
 router.put('/grades/:id', verifyToken, requireRole('ADMIN'), updateGrade);
 
-// Enrolled Students list for Scheduling (Teachers & Admins)
-router.get('/students', verifyToken, getEnrolledStudents);
+// Enrolled Students list for Scheduling (Teachers & Admins only)
+router.get('/students', verifyToken, requireRole('TEACHER', 'ADMIN'), getEnrolledStudents);
 
 // 1-on-1 Sessions (Authenticated)
 router.get('/sessions', verifyToken, getSessions);

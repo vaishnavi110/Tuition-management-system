@@ -1,5 +1,6 @@
 const prisma = require('../prisma');
 const { SESSIONS } = require('./scheduleController');
+const { isSessionOwnerOrAdmin } = require('../middleware/authMiddleware');
 
 // Sample question sheet SVG (rendered cleanly as an instant question sheet preview for demo walkthroughs)
 const SAMPLE_QUESTION_SHEET_SVG = `data:image/svg+xml;base64,${Buffer.from(
@@ -61,7 +62,7 @@ const validateImageInput = (rawValue) => {
     return { valid: true, value: trimmed };
   }
 
-  const dataUriMatch = trimmed.match(/^data:(image\/(?:jpeg|jpg|png|webp|gif|svg\+xml)|application\/pdf);base64,([A-Za-z0-9+/=\s]+)$/i);
+  const dataUriMatch = trimmed.match(/^data:(image\/(?:jpeg|jpg|png|webp|gif)|application\/pdf);base64,([A-Za-z0-9+/=\s]+)$/i);
   if (!dataUriMatch) {
     return {
       valid: false,
@@ -167,9 +168,13 @@ const createHomework = async (req, res) => {
           student: { include: { user: true, grade: true } }
         }
       });
+      if (targetSession && !isSessionOwnerOrAdmin(req.user, targetSession)) {
+        return res.status(403).json({ error: 'Access forbidden: you can only assign homework for your own sessions.' });
+      }
     }
     if (!targetSession) {
       targetSession = await prisma.session.findFirst({
+        where: req.user.role === 'TEACHER' ? { teacher: { userId: req.user.id } } : undefined,
         include: {
           teacher: { include: { user: true } },
           student: { include: { user: true, grade: true } }
@@ -257,8 +262,14 @@ const submitHomeworkSolution = async (req, res) => {
   }
 
   try {
-    const existing = await prisma.homework.findUnique({ where: { id } });
+    const existing = await prisma.homework.findUnique({
+      where: { id },
+      include: { session: { include: { teacher: true, student: true } } }
+    });
     if (existing) {
+      if (!isSessionOwnerOrAdmin(req.user, existing.session)) {
+        return res.status(403).json({ error: 'Access forbidden: you can only submit your own assigned homework.' });
+      }
       const updated = await prisma.homework.update({
         where: { id },
         data: {
@@ -297,6 +308,9 @@ const submitHomeworkSolution = async (req, res) => {
   if (!target) {
     return res.status(404).json({ error: 'Homework assignment not found' });
   }
+  if (!isSessionOwnerOrAdmin(req.user, target)) {
+    return res.status(403).json({ error: 'Access forbidden: you can only submit your own assigned homework.' });
+  }
 
   target.studentSubmissionUrl = validation.value;
   target.submissionFileName = fileName || 'notebook-photo.png';
@@ -322,8 +336,14 @@ const reviewHomeworkSubmission = async (req, res) => {
   }
 
   try {
-    const existing = await prisma.homework.findUnique({ where: { id } });
+    const existing = await prisma.homework.findUnique({
+      where: { id },
+      include: { session: { include: { teacher: true, student: true } } }
+    });
     if (existing) {
+      if (!isSessionOwnerOrAdmin(req.user, existing.session)) {
+        return res.status(403).json({ error: 'Access forbidden: you can only review submissions for your own classes.' });
+      }
       const updated = await prisma.homework.update({
         where: { id },
         data: {
@@ -378,8 +398,14 @@ const removeHomeworkSubmission = async (req, res) => {
   const { id } = req.params;
 
   try {
-    const existing = await prisma.homework.findUnique({ where: { id } });
+    const existing = await prisma.homework.findUnique({
+      where: { id },
+      include: { session: { include: { teacher: true, student: true } } }
+    });
     if (existing) {
+      if (!isSessionOwnerOrAdmin(req.user, existing.session)) {
+        return res.status(403).json({ error: 'Access forbidden: you can only remove your own homework submission.' });
+      }
       if (existing.status === 'REVIEWED') {
         return res.status(400).json({ error: 'Cannot remove a submission that has already been reviewed.' });
       }
@@ -418,6 +444,9 @@ const removeHomeworkSubmission = async (req, res) => {
   const target = HOMEWORK_ITEMS.find(h => h.id === id);
   if (!target) {
     return res.status(404).json({ error: 'Homework assignment not found' });
+  }
+  if (!isSessionOwnerOrAdmin(req.user, target)) {
+    return res.status(403).json({ error: 'Access forbidden: you can only remove your own homework submission.' });
   }
   if (target.status === 'REVIEWED') {
     return res.status(400).json({ error: 'Cannot remove a submission that has already been reviewed.' });

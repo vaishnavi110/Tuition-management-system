@@ -2,10 +2,17 @@ const express = require('express');
 const router = express.Router();
 const { register, login, getMe, updateProfile, getDemoUsers } = require('../controllers/authController');
 const { verifyToken } = require('../middleware/authMiddleware');
+const { createRateLimiter } = require('../middleware/securityMiddleware');
 
-// Public Auth Routes
-router.post('/register', register);
-router.post('/login', login);
+const authRateLimiter = createRateLimiter({
+  windowMs: 15 * 60 * 1000,
+  max: process.env.NODE_ENV === 'production' ? 25 : 500,
+  message: 'Too many authentication attempts. Please wait a few minutes and try again.'
+});
+
+// Public Auth Routes (rate limited)
+router.post('/register', authRateLimiter, register);
+router.post('/login', authRateLimiter, login);
 router.get('/demo-users', getDemoUsers);
 
 // Protected Auth Routes (Requires valid JWT)
