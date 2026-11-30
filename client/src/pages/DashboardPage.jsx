@@ -522,8 +522,9 @@ export default function DashboardPage() {
     }
   };
 
-  // Fast Demo Switcher handler
+  // Fast Demo Switcher handler (enabled strictly when VITE_ENABLE_DEMO_MODE=true)
   const handleSwitchDemoRole = async (targetRole) => {
+    if (import.meta.env.VITE_ENABLE_DEMO_MODE !== 'true') return;
     try {
       await quickLogin(targetRole);
       setActionSuccess(`Switched to ${targetRole} view`);
@@ -1861,8 +1862,8 @@ export default function DashboardPage() {
             </div>
           </div>
 
-          {/* ⚡ 1-Click Fast Role Switcher in Header (hidden in production builds unless VITE_ENABLE_DEMO_MODE=true) */}
-          {(!import.meta.env.PROD || import.meta.env.VITE_ENABLE_DEMO_MODE === 'true') && (
+          {/* ⚡ 1-Click Fast Role Switcher in Header (enabled strictly when VITE_ENABLE_DEMO_MODE=true) */}
+          {import.meta.env.VITE_ENABLE_DEMO_MODE === 'true' && (
           <div className="flex items-center gap-1.5 px-2 py-1 bg-slate-100 rounded-2xl border border-slate-200">
             <span className="hidden sm:inline text-[10px] font-bold uppercase tracking-wider text-slate-400 px-1">
               Live Role Switch:

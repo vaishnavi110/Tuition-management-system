@@ -98,7 +98,8 @@ export default function LoginModal({ isOpen, onClose }) {
           </button>
         </form>
 
-        {/* Demo Testing Section */}
+        {/* Demo Testing Section (enabled strictly when VITE_ENABLE_DEMO_MODE=true) */}
+        {import.meta.env.VITE_ENABLE_DEMO_MODE === 'true' && (
         <div className="mt-6 pt-5 border-t border-slate-100">
           <p className="text-[11px] font-bold uppercase tracking-wider text-slate-400 text-center mb-2.5">
             Demo Accounts &bull; Select Role
@@ -132,6 +133,7 @@ export default function LoginModal({ isOpen, onClose }) {
             </button>
           </div>
         </div>
+        )}
 
       </div>
     </div>
