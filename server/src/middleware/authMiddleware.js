@@ -1,5 +1,10 @@
 const jwt = require('jsonwebtoken');
 
+const IS_PROD = process.env.NODE_ENV === 'production';
+if (IS_PROD && !process.env.JWT_SECRET) {
+  throw new Error('FATAL: JWT_SECRET environment variable must be configured in production.');
+}
+
 const JWT_SECRET = process.env.JWT_SECRET || 'development-super-secret-jwt-key-2026';
 
 // Middleware to verify JWT token
@@ -31,9 +36,23 @@ const requireRole = (...allowedRoles) => {
   };
 };
 
+/**
+ * Checks whether the authenticated user owns a session (as assigned Teacher/Student) or is Admin.
+ */
+const isSessionOwnerOrAdmin = (reqUser, session) => {
+  if (!reqUser || !session) return false;
+  if (reqUser.role === 'ADMIN') return true;
+  const teacherUserId = session.teacher?.userId || session.teacherId;
+  const studentUserId = session.student?.userId || session.studentId;
+  if (reqUser.role === 'TEACHER') return Boolean(teacherUserId && teacherUserId === reqUser.id);
+  if (reqUser.role === 'STUDENT') return Boolean(studentUserId && studentUserId === reqUser.id);
+  return false;
+};
+
 module.exports = {
   verifyToken,
   requireRole,
+  isSessionOwnerOrAdmin,
   JWT_SECRET
 };
 

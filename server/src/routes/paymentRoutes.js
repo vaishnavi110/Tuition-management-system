@@ -1,11 +1,11 @@
 const express = require('express');
 const router = express.Router();
-const jwt = require('jsonwebtoken');
 const https = require('https');
 const crypto = require('crypto');
+const { verifyToken } = require('../middleware/authMiddleware');
 const { markInvoicePaid, resetDemoInvoicePayment } = require('../controllers/billingController');
 
-const JWT_SECRET = process.env.JWT_SECRET || 'supersecretjwtkey_tuitionhub_2026';
+const IS_PROD = process.env.NODE_ENV === 'production';
 const SANDBOX_ORDERS = new Map();
 
 const hasConfiguredRazorpayKeys = () => {
@@ -19,16 +19,10 @@ const hasConfiguredRazorpayKeys = () => {
   );
 };
 
-// Middleware to optionally authenticate student/user
-const authenticateToken = (req, res, next) => {
-  const authHeader = req.headers['authorization'];
-  const token = authHeader && authHeader.split(' ')[1];
-  if (!token) return next();
-
-  jwt.verify(token, JWT_SECRET, (err, user) => {
-    if (!err && user) req.user = user;
-    next();
-  });
+const safeHexEqual = (expectedHex, receivedHex) => {
+  const a = Buffer.from(String(expectedHex || ''), 'utf8');
+  const b = Buffer.from(String(receivedHex || ''), 'utf8');
+  return a.length > 0 && a.length === b.length && crypto.timingSafeEqual(a, b);
 };
 
 /**
@@ -100,7 +94,7 @@ router.get('/config', (req, res) => {
  * POST /api/payment/create-order
  * Generates official Razorpay order when keys are configured, or a deterministic sandbox order otherwise
  */
-router.post('/create-order', authenticateToken, async (req, res) => {
+router.post('/create-order', verifyToken, async (req, res) => {
   try {
     const now = new Date();
     const { amount, receiptId, studentName, studentId, month = now.getMonth() + 1, year = now.getFullYear() } = req.body;
@@ -113,8 +107,9 @@ router.post('/create-order', authenticateToken, async (req, res) => {
     }
 
     const amountInPaise = Math.round(Number(amount) * 100);
-    const resolvedStudentId = studentId || req.user?.id || null;
-    const resolvedStudentName = studentName || req.user?.name || 'Student';
+    // Students can only initiate payment orders for their own authenticated account
+    const resolvedStudentId = req.user.role === 'STUDENT' ? req.user.id : (studentId || req.user.id);
+    const resolvedStudentName = req.user.role === 'STUDENT' ? req.user.name : (studentName || req.user.name || 'Student');
 
     if (hasConfiguredRazorpayKeys()) {
       const keyId = process.env.RAZORPAY_KEY_ID;
@@ -178,7 +173,7 @@ router.post('/create-order', authenticateToken, async (req, res) => {
  * POST /api/payment/verify
  * Verifies Razorpay signature (when live/keyed) and persists PAID status on the student's monthly invoice
  */
-router.post('/verify', authenticateToken, async (req, res) => {
+router.post('/verify', verifyToken, async (req, res) => {
   try {
     const now = new Date();
     const {
@@ -205,21 +200,28 @@ router.post('/verify', authenticateToken, async (req, res) => {
         .createHmac('sha256', keySecret)
         .update(`${orderId}|${paymentId}`)
         .digest('hex');
-      isSignatureValid = expectedSignature === signature;
+      isSignatureValid = safeHexEqual(expectedSignature, signature);
       if (!isSignatureValid) {
         return res.status(400).json({ success: false, message: 'Invalid Razorpay payment signature' });
       }
-    } else if (isLiveMode) {
-      // Strictly reject unsigned verifications in live production mode
+    } else if (isLiveMode || IS_PROD) {
+      // Strictly reject unsigned verifications in production / live mode
       return res.status(400).json({ success: false, message: 'Missing Razorpay signature or payment ID' });
     } else {
-      // In Sandbox / Test mode without client KYC, allow built-in simulated checkout & test verification
+      // In local Sandbox / Test mode without live keys, allow built-in simulated checkout verification
       isSignatureValid = true;
     }
 
     const orderMeta = orderId ? SANDBOX_ORDERS.get(orderId) : null;
-    const resolvedStudentId = studentId || orderMeta?.studentId || req.user?.id || null;
-    const resolvedStudentName = studentName || orderMeta?.studentName || req.user?.name || null;
+    if (orderMeta && req.user.role === 'STUDENT' && orderMeta.studentId && orderMeta.studentId !== req.user.id) {
+      return res.status(403).json({ success: false, message: 'Access forbidden: order belongs to another student' });
+    }
+    const resolvedStudentId = req.user.role === 'STUDENT'
+      ? req.user.id
+      : (studentId || orderMeta?.studentId || req.user.id);
+    const resolvedStudentName = req.user.role === 'STUDENT'
+      ? req.user.name
+      : (studentName || orderMeta?.studentName || req.user.name || null);
     const curMonth = new Date().getMonth() + 1;
     const curYear = new Date().getFullYear();
     const resolvedMonth = Number(month || orderMeta?.month || curMonth);
@@ -271,16 +273,21 @@ router.post('/webhook', async (req, res) => {
     const webhookSecret = process.env.RAZORPAY_WEBHOOK_SECRET;
     const receivedSignature = req.headers['x-razorpay-signature'];
 
+    if (IS_PROD && (!webhookSecret || webhookSecret.includes('placeholder'))) {
+      return res.status(500).json({ success: false, message: 'Webhook secret not configured for production' });
+    }
+
     if (webhookSecret && !webhookSecret.includes('placeholder')) {
       if (!receivedSignature) {
         return res.status(400).json({ success: false, message: 'Missing x-razorpay-signature header' });
       }
+      const rawPayload = req.rawBody ? req.rawBody : Buffer.from(JSON.stringify(req.body), 'utf8');
       const expectedSig = crypto
         .createHmac('sha256', webhookSecret)
-        .update(JSON.stringify(req.body))
+        .update(rawPayload)
         .digest('hex');
 
-      if (expectedSig !== receivedSignature) {
+      if (!safeHexEqual(expectedSig, receivedSignature)) {
         return res.status(400).json({ success: false, message: 'Invalid Razorpay webhook signature' });
       }
     }
@@ -327,12 +334,15 @@ router.post('/webhook', async (req, res) => {
  * POST /api/payment/reset-demo
  * Resets a student's test invoice back to UNPAID during walkthroughs
  */
-router.post('/reset-demo', authenticateToken, async (req, res) => {
+router.post('/reset-demo', verifyToken, async (req, res) => {
+  if (IS_PROD) {
+    return res.status(403).json({ success: false, message: 'Demo invoice reset is disabled in production' });
+  }
   try {
     const now = new Date();
     await resetDemoInvoicePayment({
-      studentId: req.user?.id || req.body?.studentId,
-      studentName: req.user?.name || req.body?.studentName,
+      studentId: req.user.role === 'STUDENT' ? req.user.id : (req.body?.studentId || req.user.id),
+      studentName: req.user.role === 'STUDENT' ? req.user.name : (req.body?.studentName || req.user.name),
       month: Number(req.body?.month || (now.getMonth() + 1)),
       year: Number(req.body?.year || now.getFullYear())
     });

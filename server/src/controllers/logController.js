@@ -1,5 +1,6 @@
 const prisma = require('../prisma');
 const { SESSIONS } = require('./scheduleController');
+const { isSessionOwnerOrAdmin } = require('../middleware/authMiddleware');
 
 // In-memory fallback logs store
 let CLASS_LOGS = [
@@ -144,6 +145,10 @@ const submitClassLog = async (req, res) => {
   const billableAmount = isPresent ? Number((rawDuration * studentHourlyRate).toFixed(2)) : 0.0;
   const teacherPayoutAmount = isPresent ? Number((rawDuration * teacherHourlyRate).toFixed(2)) : 0.0;
 
+  if (recordingUrl !== undefined && recordingUrl && String(recordingUrl).trim() && !/^https?:\/\/.+/i.test(String(recordingUrl).trim())) {
+    return res.status(400).json({ error: 'Recording URL must begin with http:// or https://' });
+  }
+
   // Persist to Render PostgreSQL
   try {
     if (sessionId) {
@@ -155,10 +160,13 @@ const submitClassLog = async (req, res) => {
       // Find or check session
       const existingSession = await prisma.session.findUnique({
         where: { id: sessionId },
-        include: { student: { include: { grade: true } } }
+        include: { teacher: true, student: { include: { grade: true } } }
       });
 
       if (existingSession) {
+        if (!isSessionOwnerOrAdmin(req.user, existingSession)) {
+          return res.status(403).json({ error: 'Access forbidden: you can only log classes assigned to you.' });
+        }
         const rate = existingSession.savedStudentRate || existingSession.student?.grade?.studentHourlyRate || studentHourlyRate;
         const teachRate = existingSession.savedTeacherRate || existingSession.student?.grade?.teacherHourlyRate || teacherHourlyRate;
         const finalBillable = isPresent ? Number((rawDuration * rate).toFixed(2)) : 0.0;
@@ -353,10 +361,11 @@ const getMonthlySummary = async (req, res) => {
       });
 
       let userLogs = formattedLogs;
+      const normalizedUserName = name ? name.trim().toLowerCase() : '';
       if (role === 'STUDENT') {
-        userLogs = formattedLogs.filter(l => l.studentId === id || (name && l.studentName.toLowerCase().includes(name.toLowerCase())));
+        userLogs = formattedLogs.filter(l => l.studentId === id || (!l.studentId && normalizedUserName && l.studentName?.trim().toLowerCase() === normalizedUserName));
       } else if (role === 'TEACHER') {
-        userLogs = formattedLogs.filter(l => l.teacherId === id || (name && l.teacherName.toLowerCase().includes(name.toLowerCase())));
+        userLogs = formattedLogs.filter(l => l.teacherId === id || (!l.teacherId && normalizedUserName && l.teacherName?.trim().toLowerCase() === normalizedUserName));
       }
 
       // Bill only confirmed, completed, present sessions
@@ -385,10 +394,11 @@ const getMonthlySummary = async (req, res) => {
     const prefix = `${reqYear}-${String(reqMonth).padStart(2, '0')}`;
     userLogs = userLogs.filter(l => String(l.date || '').startsWith(prefix));
   }
+  const normalizedUserName = name ? name.trim().toLowerCase() : '';
   if (role === 'STUDENT') {
-    userLogs = userLogs.filter(l => l.studentId === id || (name && l.studentName.toLowerCase().includes(name.toLowerCase())));
+    userLogs = userLogs.filter(l => l.studentId === id || (!l.studentId && normalizedUserName && l.studentName?.trim().toLowerCase() === normalizedUserName));
   } else if (role === 'TEACHER') {
-    userLogs = userLogs.filter(l => l.teacherId === id || (name && l.teacherName.toLowerCase().includes(name.toLowerCase())));
+    userLogs = userLogs.filter(l => l.teacherId === id || (!l.teacherId && normalizedUserName && l.teacherName?.trim().toLowerCase() === normalizedUserName));
   }
 
   const totalBillableHours = userLogs

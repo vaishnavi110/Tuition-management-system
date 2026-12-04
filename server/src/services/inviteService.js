@@ -96,13 +96,14 @@ const validateAndRedeemInvite = (code, role, userIdentifier, userName) => {
 
   const cleanCode = code.trim().toUpperCase();
   const cleanRole = (role || '').toUpperCase();
+  const allowStaticDemoCodes = process.env.NODE_ENV !== 'production';
 
-  // 1. Check static fallback keys
-  if (cleanRole === 'TEACHER' && STATIC_TEACHER_CODES.includes(cleanCode)) {
+  // 1. Static fallback keys allowed strictly outside production
+  if (allowStaticDemoCodes && cleanRole === 'TEACHER' && STATIC_TEACHER_CODES.includes(cleanCode)) {
     return { valid: true, subject: null, isStatic: true };
   }
 
-  if (cleanRole === 'ADMIN' && STATIC_ADMIN_CODES.includes(cleanCode)) {
+  if (allowStaticDemoCodes && cleanRole === 'ADMIN' && STATIC_ADMIN_CODES.includes(cleanCode)) {
     return { valid: true, subject: null, isStatic: true };
   }
 

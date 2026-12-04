@@ -1,7 +1,31 @@
 const prisma = require('../prisma');
+const { isSessionOwnerOrAdmin } = require('../middleware/authMiddleware');
+const { SESSIONS } = require('./scheduleController');
 
 // In-memory cache for fast UI response
 let ATTENDANCE_RECORDS = {};
+
+const authorizeAttendanceSession = async (reqUser, sessionId) => {
+  try {
+    const dbSession = await prisma.session.findUnique({
+      where: { id: sessionId },
+      include: { teacher: true, student: true }
+    });
+    if (dbSession) {
+      return isSessionOwnerOrAdmin(reqUser, dbSession)
+        ? { allowed: true, dbSession }
+        : { allowed: false, status: 403, error: 'Access forbidden: session belongs to another user.' };
+    }
+  } catch (err) {
+    console.warn('Prisma authorizeAttendanceSession notice:', err.message);
+  }
+
+  const memSession = SESSIONS.find(s => s.id === sessionId);
+  if (memSession && !isSessionOwnerOrAdmin(reqUser, memSession)) {
+    return { allowed: false, status: 403, error: 'Access forbidden: session belongs to another user.' };
+  }
+  return { allowed: true };
+};
 
 // POST /api/attendance/join
 // Records telemetry directly on Session when student or teacher clicks "Join Google Meet"
@@ -11,6 +35,11 @@ const recordJoin = async (req, res) => {
 
   if (!sessionId) {
     return res.status(400).json({ error: 'sessionId is required to record meeting link access.' });
+  }
+
+  const authCheck = await authorizeAttendanceSession(user, sessionId);
+  if (!authCheck.allowed) {
+    return res.status(authCheck.status).json({ error: authCheck.error });
   }
 
   const now = new Date();
@@ -57,6 +86,11 @@ const recordJoin = async (req, res) => {
 const getSessionAttendance = async (req, res) => {
   const { sessionId } = req.params;
 
+  const authCheck = await authorizeAttendanceSession(req.user, sessionId);
+  if (!authCheck.allowed) {
+    return res.status(authCheck.status).json({ error: authCheck.error });
+  }
+
   try {
     const session = await prisma.session.findUnique({
       where: { id: sessionId }
@@ -84,8 +118,37 @@ const getSessionAttendance = async (req, res) => {
 };
 
 // GET /api/attendance/all
-const getAllAttendance = (req, res) => {
-  res.json({ attendance: ATTENDANCE_RECORDS });
+const getAllAttendance = async (req, res) => {
+  if (req.user?.role === 'ADMIN') {
+    return res.json({ attendance: ATTENDANCE_RECORDS });
+  }
+
+  const scoped = {};
+  try {
+    const ownedSessions = await prisma.session.findMany({
+      where: req.user?.role === 'TEACHER'
+        ? { teacher: { userId: req.user.id } }
+        : { student: { userId: req.user.id } },
+      select: { id: true }
+    });
+    const ownedIds = new Set(ownedSessions.map(s => s.id));
+    for (const [sid, rec] of Object.entries(ATTENDANCE_RECORDS)) {
+      if (ownedIds.has(sid) || rec?.userId === req.user.id) {
+        scoped[sid] = rec;
+      }
+    }
+    return res.json({ attendance: scoped });
+  } catch (err) {
+    console.warn('Prisma getAllAttendance scope notice:', err.message);
+  }
+
+  for (const [sid, rec] of Object.entries(ATTENDANCE_RECORDS)) {
+    const memSess = SESSIONS.find(s => s.id === sid);
+    if ((memSess && isSessionOwnerOrAdmin(req.user, memSess)) || rec?.userId === req.user.id) {
+      scoped[sid] = rec;
+    }
+  }
+  res.json({ attendance: scoped });
 };
 
 module.exports = {

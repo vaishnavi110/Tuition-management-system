@@ -701,13 +701,17 @@ async function runTestSuite() {
     assert(typeof payConfigRes.data.hasValidKeys === 'boolean', 'Config exposes hasValidKeys flag for sandbox fallback');
     assert(payConfigRes.data.currency === 'INR', 'Config currency is INR');
 
+    const payNow = new Date();
+    const payMonth = payNow.getMonth() + 1;
+    const payYear = payNow.getFullYear();
+
     // 14.2 Create Razorpay / Sandbox order
     const createOrderRes = await request('POST', '/payment/create-order', {
       amount: 1000,
       studentName: 'Aryan Sharma',
-      receiptId: 'INV-202611-001',
-      month: 11,
-      year: 2026
+      receiptId: `INV-${payYear}${String(payMonth).padStart(2, '0')}-001`,
+      month: payMonth,
+      year: payYear
     }, studentToken);
     assert(createOrderRes.status === 201, 'Razorpay order created cleanly (HTTP 201)');
     assert(Boolean(createOrderRes.data?.order?.id), 'Created order has an order ID');
@@ -722,8 +726,8 @@ async function runTestSuite() {
       amount: 1000,
       paymentMethod: 'UPI',
       studentName: 'Aryan Sharma',
-      month: 11,
-      year: 2026
+      month: payMonth,
+      year: payYear
     }, studentToken);
     assert(verifyPayRes.status === 200, 'Payment verification endpoint responds with HTTP 200');
     assert(verifyPayRes.data?.payment?.status === 'PAID', 'Payment status confirmed as PAID');
@@ -731,7 +735,7 @@ async function runTestSuite() {
     assert(verifyPayRes.data?.invoice?.razorpayPaymentId === testPayId, 'Persisted invoice stores exact Razorpay Payment ID for digital receipt');
 
     // 14.4 Confirm /api/billing/my-invoice reflects persistent PAID status across reloads
-    const paidStudentInvRes = await request('GET', '/billing/my-invoice', null, studentToken);
+    const paidStudentInvRes = await request('GET', `/billing/my-invoice?month=${payMonth}&year=${payYear}`, null, studentToken);
     assert(paidStudentInvRes.status === 200, 'Student reloads monthly invoice after payment');
     assert(paidStudentInvRes.data?.invoice?.status === 'PAID', 'Reloaded student invoice remains PAID');
     assert(paidStudentInvRes.data?.invoice?.razorpayPaymentId === testPayId, 'Reloaded student invoice retains digital receipt Payment ID');
@@ -739,8 +743,8 @@ async function runTestSuite() {
     // 14.5 Reset demo invoice back to UNPAID cleanly
     const resetDemoRes = await request('POST', '/payment/reset-demo', {
       studentName: 'Aryan Sharma',
-      month: 11,
-      year: 2026
+      month: payMonth,
+      year: payYear
     }, studentToken);
     assert(resetDemoRes.status === 200, 'Demo invoice reset endpoint responds with HTTP 200');
 
@@ -757,8 +761,8 @@ async function runTestSuite() {
             method: 'upi',
             notes: {
               studentName: 'Aryan Sharma',
-              month: '11',
-              year: '2026'
+              month: String(payMonth),
+              year: String(payYear)
             }
           }
         }
@@ -771,8 +775,8 @@ async function runTestSuite() {
     // Reset again so demo environment stays clean for initial walkthrough
     await request('POST', '/payment/reset-demo', {
       studentName: 'Aryan Sharma',
-      month: 11,
-      year: 2026
+      month: payMonth,
+      year: payYear
     }, studentToken);
 
     // -------------------------------------------------------------------------
@@ -940,9 +944,88 @@ async function runTestSuite() {
     );
 
     // -------------------------------------------------------------------------
-    // 18. Automated Teardown of Temporary Test Users
+    // 18. Security Hardening, RBAC, Ownership (IDOR) & Upload Checks
     // -------------------------------------------------------------------------
-    console.log('\n--- 18. Automated Teardown of Temporary Test Users ---');
+    console.log('\n--- 18. Security Hardening, RBAC, Ownership & Upload Checks ---');
+
+    const healthResp = await fetch('http://localhost:5000/api/health');
+    assert(healthResp.headers.get('x-content-type-options') === 'nosniff', 'API sets X-Content-Type-Options: nosniff');
+    assert(healthResp.headers.get('x-frame-options') === 'DENY', 'API sets X-Frame-Options: DENY');
+    assert(!healthResp.headers.get('x-powered-by'), 'API removes X-Powered-By header');
+
+    const studentAllLogsRes = await request('GET', '/logs/all', null, studentToken);
+    assert(studentAllLogsRes.status === 403, 'Student cannot access Admin /api/logs/all (HTTP 403)');
+
+    const studentSubmitLogRes = await request('POST', '/logs/submit', {
+      sessionId: targetSession.id,
+      startTime: '17:00',
+      endTime: '18:00',
+      topicsCovered: 'Unauthorized log attempt'
+    }, studentToken);
+    assert(studentSubmitLogRes.status === 403, 'Student cannot submit class logs on /api/logs/submit (HTTP 403)');
+
+    const studentDirectoryRosterRes = await request('GET', '/schedule/students', null, studentToken);
+    assert(studentDirectoryRosterRes.status === 403, 'Student cannot list enrolled students roster (HTTP 403)');
+
+    const unauthOrderRes = await request('POST', '/payment/create-order', { amount: 500 });
+    assert(unauthOrderRes.status === 401, 'Unauthenticated /api/payment/create-order is rejected (HTTP 401)');
+
+    const unauthVerifyRes = await request('POST', '/payment/verify', { amount: 500 });
+    assert(unauthVerifyRes.status === 401, 'Unauthenticated /api/payment/verify is rejected (HTTP 401)');
+
+    const unauthResetRes = await request('POST', '/payment/reset-demo', {});
+    assert(unauthResetRes.status === 401, 'Unauthenticated /api/payment/reset-demo is rejected (HTTP 401)');
+
+    const otherTeacherRecRes = await request('PATCH', `/schedule/sessions/${targetSession.id}/recording`, {
+      recordingUrl: 'https://example.com/other-teacher'
+    }, bioTeacherToken);
+    assert(otherTeacherRecRes.status === 403, 'Teacher cannot modify another teacher session recording (HTTP 403)');
+
+    const otherTeacherLogRes = await request('POST', '/logs/submit', {
+      sessionId: targetSession.id,
+      startTime: '17:00',
+      endTime: '18:00',
+      topicsCovered: 'Cross-teacher log test'
+    }, bioTeacherToken);
+    assert(otherTeacherLogRes.status === 403, 'Teacher cannot submit log for another teacher session (HTTP 403)');
+
+    const otherStudentHwRes = await request('POST', `/homework/${createdHwId}/submit`, {
+      imageData: sampleTinyPng
+    }, freshStudentToken);
+    assert(otherStudentHwRes.status === 403, 'Student cannot submit homework assigned to another student (HTTP 403)');
+
+    const otherStudentAttRes = await request('GET', `/attendance/session/${targetSession.id}`, null, freshStudentToken);
+    assert(otherStudentAttRes.status === 403, 'Student cannot read attendance telemetry of another student session (HTTP 403)');
+
+    const svgUploadRes = await request('POST', '/homework', {
+      sessionId: targetSession.id,
+      title: 'SVG XSS Block Check',
+      teacherImageData: 'data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciPjwvc3ZnPg=='
+    }, teacherToken);
+    assert(svgUploadRes.status === 400, 'SVG data URI upload is blocked cleanly (HTTP 400)');
+
+    const badRecUrlRes = await request('PATCH', `/schedule/sessions/${targetSession.id}/recording`, {
+      recordingUrl: 'javascript:alert(1)'
+    }, teacherToken);
+    assert(badRecUrlRes.status === 400, 'Dangerous javascript: recording URL is rejected (HTTP 400)');
+
+    const badMeetUrlRes = await request('POST', '/schedule/sessions', {
+      studentId: freshStudentId,
+      subject: 'Mathematics',
+      date: tomorrowDate,
+      startTime: '18:00',
+      endTime: '19:00',
+      meetLink: 'javascript:alert(1)'
+    }, teacherToken);
+    assert(badMeetUrlRes.status === 400, 'Dangerous javascript: meetLink URL is rejected (HTTP 400)');
+
+    const adminSelfDeleteRes = await request('DELETE', `/admin/users/${adminLogin.data.user.id}`, null, adminToken);
+    assert(adminSelfDeleteRes.status === 400, 'Administrator cannot delete own active account (HTTP 400)');
+
+    // -------------------------------------------------------------------------
+    // 19. Automated Teardown of Temporary Test Users
+    // -------------------------------------------------------------------------
+    console.log('\n--- 19. Automated Teardown of Temporary Test Users ---');
     let cleanupSuccess = 0;
     for (const userId of createdTestUserIds) {
       try {

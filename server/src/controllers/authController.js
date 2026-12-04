@@ -254,9 +254,12 @@ const register = async (req, res) => {
     });
   } catch (err) {
     console.warn('Prisma register notice (fallback to memory):', err.message);
+    if (process.env.NODE_ENV === 'production') {
+      return res.status(503).json({ error: 'Database temporarily unavailable. Please try again shortly.' });
+    }
   }
 
-  // Memory fallback
+  // Memory fallback (non-production only)
   const existingMem = DEMO_USERS.find(u => u.emailOrPhone.toLowerCase() === cleanEmail);
   if (existingMem) {
     return res.status(409).json({ error: 'An account with this email/phone already exists. Please sign in.' });
@@ -350,7 +353,11 @@ const login = async (req, res) => {
     console.warn('Prisma login notice:', err.message);
   }
 
-  // 2. Fallback to demo users
+  // 2. Fallback to demo users (disabled in production)
+  if (process.env.NODE_ENV === 'production') {
+    return res.status(401).json({ error: 'Invalid email/phone or password.' });
+  }
+
   const user = DEMO_USERS.find(
     u => u.emailOrPhone.toLowerCase() === cleanEmail
   );
@@ -420,7 +427,7 @@ const getMe = async (req, res) => {
     return res.status(404).json({ error: 'User profile not found.' });
   }
 
-  return res.json({ user });
+  return res.json({ user: formatUserResponse(user) });
 };
 
 // PUT /api/auth/profile
@@ -507,7 +514,7 @@ const updateProfile = async (req, res) => {
 
     return res.json({
       message: 'Profile updated successfully!',
-      user: DEMO_USERS[userIndex]
+      user: formatUserResponse(DEMO_USERS[userIndex])
     });
   }
 
@@ -516,6 +523,9 @@ const updateProfile = async (req, res) => {
 
 // GET /api/auth/demo-users
 const getDemoUsers = (req, res) => {
+  if (process.env.NODE_ENV === 'production') {
+    return res.status(404).json({ error: 'Demo endpoints are disabled in production.' });
+  }
   return res.json({
     demoAccounts: [
       { role: 'ADMIN', email: 'admin@tuition.com', password: 'admin123', label: 'Admin Console' },

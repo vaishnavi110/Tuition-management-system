@@ -16,8 +16,8 @@ router.get('/', verifyToken, getHomeworkList);
 router.post('/', verifyToken, requireRole('TEACHER', 'ADMIN'), createHomework);
 
 // Student uploads or removes completed notebook page photo
-router.post('/:id/submit', verifyToken, submitHomeworkSolution);
-router.delete('/:id/submission', verifyToken, removeHomeworkSubmission);
+router.post('/:id/submit', verifyToken, requireRole('STUDENT'), submitHomeworkSolution);
+router.delete('/:id/submission', verifyToken, requireRole('STUDENT'), removeHomeworkSubmission);
 
 // Teacher & Admin review submitted notebook work
 router.patch('/:id/review', verifyToken, requireRole('TEACHER', 'ADMIN'), reviewHomeworkSubmission);

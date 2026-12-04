@@ -99,17 +99,18 @@ export const AuthProvider = ({ children }) => {
     }
   };
 
-  // 1-Click Fast Login for easy testing
+  // 1-Click Fast Login (enabled strictly when VITE_ENABLE_DEMO_MODE=true)
   const quickLogin = async (role) => {
-    const creds = {
-      ADMIN: { email: 'admin@tuition.com', pass: 'admin123' },
-      TEACHER: { email: 'teacher@tuition.com', pass: 'teacher123' },
-      STUDENT: { email: 'student@tuition.com', pass: 'student123' },
-    };
-    const target = creds[role];
-    if (target) {
-      return await login(target.email, target.pass);
+    if (import.meta.env.VITE_ENABLE_DEMO_MODE !== 'true') {
+      throw new Error('Demo quick login is disabled.');
     }
+    const res = await axios.get('/api/auth/demo-users');
+    const demoList = res.data?.demoAccounts || [];
+    const target = demoList.find((acc) => acc.role === role);
+    if (!target) {
+      throw new Error('Demo account not available.');
+    }
+    return await login(target.email, target.password);
   };
 
   // Logout
