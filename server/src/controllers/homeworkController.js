@@ -122,10 +122,11 @@ const getHomeworkList = async (req, res) => {
 
     if (dbHomeworks && dbHomeworks.length > 0) {
       let formatted = dbHomeworks.map(formatDbHomework);
+      const normalizedUserName = name ? name.trim().toLowerCase() : '';
       if (role === 'STUDENT') {
-        formatted = formatted.filter(h => h.studentId === id || (name && h.studentName.toLowerCase().includes(name.toLowerCase())));
+        formatted = formatted.filter(h => h.studentId === id || (!h.studentId && normalizedUserName && h.studentName?.trim().toLowerCase() === normalizedUserName));
       } else if (role === 'TEACHER') {
-        formatted = formatted.filter(h => h.teacherId === id || (name && h.teacherName.toLowerCase().includes(name.toLowerCase())));
+        formatted = formatted.filter(h => h.teacherId === id || (!h.teacherId && normalizedUserName && h.teacherName?.trim().toLowerCase() === normalizedUserName));
       }
       return res.json({ success: true, homeworks: formatted });
     }
@@ -134,10 +135,11 @@ const getHomeworkList = async (req, res) => {
   }
 
   let items = HOMEWORK_ITEMS;
+  const normalizedUserName = name ? name.trim().toLowerCase() : '';
   if (role === 'STUDENT') {
-    items = HOMEWORK_ITEMS.filter(h => h.studentId === id || (name && h.studentName.toLowerCase().includes(name.toLowerCase())));
+    items = HOMEWORK_ITEMS.filter(h => h.studentId === id || (!h.studentId && normalizedUserName && h.studentName?.trim().toLowerCase() === normalizedUserName));
   } else if (role === 'TEACHER') {
-    items = HOMEWORK_ITEMS.filter(h => h.teacherId === id || (name && h.teacherName.toLowerCase().includes(name.toLowerCase())));
+    items = HOMEWORK_ITEMS.filter(h => h.teacherId === id || (!h.teacherId && normalizedUserName && h.teacherName?.trim().toLowerCase() === normalizedUserName));
   }
 
   res.json({ success: true, homeworks: items });

@@ -384,9 +384,10 @@ const getMyStudentInvoice = async (req, res) => {
     const { month = cur.month, year = cur.year } = req.query;
 
     const invoices = await computeStudentInvoices(Number(month), Number(year));
-    let myInvoice = invoices.find(inv => 
-      inv.studentId === studentId || 
-      inv.studentName.toLowerCase().includes(studentName.toLowerCase())
+    const normalizedStudentName = studentName ? studentName.trim().toLowerCase() : '';
+    let myInvoice = invoices.find(inv =>
+      inv.studentId === studentId ||
+      (!inv.studentId && normalizedStudentName && inv.studentName?.trim().toLowerCase() === normalizedStudentName)
     );
 
     if (!myInvoice) {

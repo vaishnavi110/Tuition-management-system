@@ -1000,6 +1000,24 @@ async function runTestSuite() {
     }, teacherToken);
     assert(svgUploadRes.status === 400, 'SVG data URI upload is blocked cleanly (HTTP 400)');
 
+    const badRecUrlRes = await request('PATCH', `/schedule/sessions/${targetSession.id}/recording`, {
+      recordingUrl: 'javascript:alert(1)'
+    }, teacherToken);
+    assert(badRecUrlRes.status === 400, 'Dangerous javascript: recording URL is rejected (HTTP 400)');
+
+    const badMeetUrlRes = await request('POST', '/schedule/sessions', {
+      studentId: freshStudentId,
+      subject: 'Mathematics',
+      date: tomorrowDate,
+      startTime: '18:00',
+      endTime: '19:00',
+      meetLink: 'javascript:alert(1)'
+    }, teacherToken);
+    assert(badMeetUrlRes.status === 400, 'Dangerous javascript: meetLink URL is rejected (HTTP 400)');
+
+    const adminSelfDeleteRes = await request('DELETE', `/admin/users/${adminLogin.data.user.id}`, null, adminToken);
+    assert(adminSelfDeleteRes.status === 400, 'Administrator cannot delete own active account (HTTP 400)');
+
     // -------------------------------------------------------------------------
     // 19. Automated Teardown of Temporary Test Users
     // -------------------------------------------------------------------------

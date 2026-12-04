@@ -254,6 +254,10 @@ const getAdminUsers = async (req, res) => {
 const deleteAdminUser = async (req, res) => {
   const { id } = req.params;
 
+  if (req.user && id === req.user.id) {
+    return res.status(400).json({ error: 'Cannot delete your own active administrator account.' });
+  }
+
   try {
     const studentProf = await prisma.studentProfile.findFirst({ where: { userId: id } });
     const teacherProf = await prisma.teacherProfile.findFirst({ where: { userId: id } });
@@ -282,7 +286,10 @@ const deleteAdminUser = async (req, res) => {
         }
       });
 
-      if (sId) await prisma.studentProfile.delete({ where: { id: sId } });
+      if (sId) {
+        await prisma.invoice.deleteMany({ where: { studentId: sId } });
+        await prisma.studentProfile.delete({ where: { id: sId } });
+      }
       if (tId) await prisma.teacherProfile.delete({ where: { id: tId } });
     }
 

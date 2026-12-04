@@ -322,11 +322,16 @@ const getEnrolledStudents = async (req, res) => {
   });
 };
 
+const isValidHttpUrl = (raw) => !raw || !String(raw).trim() || /^https?:\/\/.+/i.test(String(raw).trim());
+
 const createSession = async (req, res) => {
   const { studentName, studentId, subject, topic, date, startTime, endTime, meetLink } = req.body;
 
   if ((!studentName && !studentId) || !subject || !date || !startTime || !endTime) {
     return res.status(400).json({ error: 'Missing required session fields.' });
+  }
+  if (!isValidHttpUrl(meetLink)) {
+    return res.status(400).json({ error: 'Meeting link must begin with http:// or https://' });
   }
 
   // Calculate duration in exact minutes and strictly validate
@@ -363,6 +368,9 @@ const createSession = async (req, res) => {
       });
     }
     if (!studentProf) {
+      if (studentId) {
+        return res.status(404).json({ error: 'Selected student account was not found.' });
+      }
       studentProf = await prisma.studentProfile.findFirst({
         include: { grade: true, user: true }
       });
@@ -484,6 +492,9 @@ const rescheduleSession = async (req, res) => {
   if (!authCheck.allowed) {
     return res.status(authCheck.status).json({ error: authCheck.error });
   }
+  if (!isValidHttpUrl(meetLink)) {
+    return res.status(400).json({ error: 'Meeting link must begin with http:// or https://' });
+  }
 
   try {
     const updateData = {};
@@ -552,6 +563,9 @@ const updateSessionRecording = async (req, res) => {
   const authCheck = await authorizeSessionMutation(req.user, id);
   if (!authCheck.allowed) {
     return res.status(authCheck.status).json({ error: authCheck.error });
+  }
+  if (!isValidHttpUrl(recordingUrl)) {
+    return res.status(400).json({ error: 'Recording URL must begin with http:// or https://' });
   }
 
   try {
