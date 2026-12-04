@@ -175,6 +175,10 @@ export default function DashboardPage() {
   const [adminDirectorySearch, setAdminDirectorySearch] = useState('');
   const [adminDirectoryGradeFilter, setAdminDirectoryGradeFilter] = useState('ALL');
   const [adminDirectorySubjectFilter, setAdminDirectorySubjectFilter] = useState('ALL');
+  const [resetPasswordTarget, setResetPasswordTarget] = useState(null);
+  const [adminTempPassword, setAdminTempPassword] = useState('');
+  const [adminResetError, setAdminResetError] = useState('');
+  const [isResettingUserPw, setIsResettingUserPw] = useState(false);
 
   // Admin Tutor & Staff Invitation Manager state
   const [inviteTargetRole, setInviteTargetRole] = useState('TEACHER');
@@ -1017,6 +1021,59 @@ export default function DashboardPage() {
       alert(err.response?.data?.error || 'Failed to remove user');
     }
   };
+
+  // Admin fallback: reset password for a user who cannot access email OTP
+  const handleOpenResetPasswordModal = (member) => {
+    setResetPasswordTarget(member);
+    setAdminTempPassword('');
+    setAdminResetError('');
+  };
+
+  const handleConfirmAdminResetPassword = async (e) => {
+    e.preventDefault();
+    if (!resetPasswordTarget) return;
+    if (!adminTempPassword || adminTempPassword.length < 6) {
+      setAdminResetError('Temporary password must be at least 6 characters long.');
+      return;
+    }
+
+    setAdminResetError('');
+    setIsResettingUserPw(true);
+    try {
+      const res = await axios.post(`/api/admin/users/${resetPasswordTarget.id}/reset-password`, {
+        newPassword: adminTempPassword
+      });
+      setActionSuccess(res.data?.message || `Password reset for ${resetPasswordTarget.name}.`);
+      setTimeout(() => setActionSuccess(''), 4000);
+      setResetPasswordTarget(null);
+      setAdminTempPassword('');
+    } catch (err) {
+      setAdminResetError(err.response?.data?.error || 'Failed to reset user password.');
+    } finally {
+      setIsResettingUserPw(false);
+    }
+  };
+
+  const renderDirectoryActionButtons = (member, roleLabel) => (
+    <div className="inline-flex items-center gap-1 shrink-0">
+      <button
+        type="button"
+        onClick={() => handleOpenResetPasswordModal(member)}
+        title={`Reset password for ${member.name}`}
+        className="p-1.5 text-slate-400 hover:text-indigo-600 hover:bg-indigo-50 rounded-lg transition-colors"
+      >
+        <KeyRound className="w-3.5 h-3.5" />
+      </button>
+      <button
+        type="button"
+        onClick={() => handleDeleteDirectoryUser(member.id, member.name)}
+        title={`Remove ${roleLabel} from directory`}
+        className="p-1.5 text-slate-400 hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors"
+      >
+        <Trash2 className="w-3.5 h-3.5" />
+      </button>
+    </div>
+  );
 
   // Helper to validate & read uploaded image/PDF as Data URL
   const readImageFileAsDataUrl = (file) => {
@@ -4533,13 +4590,7 @@ export default function DashboardPage() {
                                   <span className="text-[11px] text-slate-500 block">{student.grade} &bull; ₹{student.hourlyRate}/hr</span>
                                 </div>
                               </div>
-                              <button
-                                onClick={() => handleDeleteDirectoryUser(student.id, student.name)}
-                                title="Remove student from directory"
-                                className="p-1.5 text-slate-400 hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors shrink-0"
-                              >
-                                <Trash2 className="w-3.5 h-3.5" />
-                              </button>
+                              {renderDirectoryActionButtons(student, 'student')}
                             </div>
                             <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-600">
                               <span>{student.phone} &bull; Parent: {student.parentName || 'N/A'}</span>
@@ -4636,13 +4687,7 @@ export default function DashboardPage() {
                               </span>
                             </td>
                             <td className="py-3 text-xs text-right pr-2">
-                              <button
-                                onClick={() => handleDeleteDirectoryUser(student.id, student.name)}
-                                title="Remove student from directory"
-                                className="p-1.5 text-slate-400 hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors"
-                              >
-                                <Trash2 className="w-3.5 h-3.5" />
-                              </button>
+                              {renderDirectoryActionButtons(student, 'student')}
                             </td>
                           </tr>
                         ))}
@@ -4678,13 +4723,7 @@ export default function DashboardPage() {
                                   <span className="text-[11px] text-purple-700 font-semibold block">{teacher.subject}</span>
                                 </div>
                               </div>
-                              <button
-                                onClick={() => handleDeleteDirectoryUser(teacher.id, teacher.name)}
-                                title="Remove teacher from directory"
-                                className="p-1.5 text-slate-400 hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors shrink-0"
-                              >
-                                <Trash2 className="w-3.5 h-3.5" />
-                              </button>
+                              {renderDirectoryActionButtons(teacher, 'teacher')}
                             </div>
                             <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-600">
                               <span>{teacher.phone}</span>
@@ -4767,13 +4806,7 @@ export default function DashboardPage() {
                               </span>
                             </td>
                             <td className="py-3 text-xs text-right pr-2">
-                              <button
-                                onClick={() => handleDeleteDirectoryUser(teacher.id, teacher.name)}
-                                title="Remove teacher from directory"
-                                className="p-1.5 text-slate-400 hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors"
-                              >
-                                <Trash2 className="w-3.5 h-3.5" />
-                              </button>
+                              {renderDirectoryActionButtons(teacher, 'teacher')}
                             </td>
                           </tr>
                         ))}
@@ -6789,6 +6822,92 @@ export default function DashboardPage() {
               </div>
             </form>
 
+          </div>
+        </div>
+      )}
+
+      {/* 🔑 Admin Password Reset Fallback Modal */}
+      {resetPasswordTarget && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4 animate-fadeIn"
+          onClick={() => setResetPasswordTarget(null)}
+        >
+          <div
+            className="bg-white rounded-3xl max-w-md w-full p-6 border border-slate-200 shadow-2xl space-y-4 max-h-[90vh] overflow-y-auto"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-2">
+              <div className="flex items-center gap-2.5">
+                <div className="w-9 h-9 rounded-xl bg-indigo-50 text-indigo-600 flex items-center justify-center shrink-0">
+                  <KeyRound className="w-4 h-4" />
+                </div>
+                <div>
+                  <h3 className="text-base font-extrabold text-slate-900">Reset User Password</h3>
+                  <p className="text-xs text-slate-500">
+                    {resetPasswordTarget.name} &bull; {resetPasswordTarget.email}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setResetPasswordTarget(null)}
+                className="p-1.5 rounded-xl text-slate-400 hover:text-slate-700 hover:bg-slate-100"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {adminResetError && (
+              <div className="p-2.5 rounded-xl bg-red-50 border border-red-200 text-red-600 text-xs font-semibold flex items-center gap-2">
+                <AlertCircle className="w-4 h-4 shrink-0" />
+                <span>{adminResetError}</span>
+              </div>
+            )}
+
+            <form onSubmit={handleConfirmAdminResetPassword} className="space-y-3">
+              <div>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="text-xs font-bold text-slate-700">New Temporary Password</label>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const generated = `TH-${Math.random().toString(36).slice(2, 8).toUpperCase()}`;
+                      setAdminTempPassword(generated);
+                      setAdminResetError('');
+                    }}
+                    className="text-[11px] font-bold text-indigo-600 hover:underline"
+                  >
+                    Generate Code
+                  </button>
+                </div>
+                <input
+                  type="text"
+                  minLength={6}
+                  required
+                  placeholder="Minimum 6 characters"
+                  value={adminTempPassword}
+                  onChange={(e) => { setAdminTempPassword(e.target.value); setAdminResetError(''); }}
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm font-mono focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600"
+                />
+              </div>
+
+              <div className="flex items-center justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setResetPasswordTarget(null)}
+                  className="px-4 py-2 rounded-xl text-xs font-bold text-slate-600 hover:bg-slate-100"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={isResettingUserPw}
+                  className="px-4 py-2 rounded-xl text-xs font-bold bg-indigo-600 hover:bg-indigo-700 text-white shadow-sm disabled:opacity-60"
+                >
+                  {isResettingUserPw ? 'Saving...' : 'Save Password'}
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}

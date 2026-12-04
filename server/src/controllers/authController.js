@@ -1,8 +1,11 @@
+const crypto = require('crypto');
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
+const { OAuth2Client } = require('google-auth-library');
 const { JWT_SECRET } = require('../middleware/authMiddleware');
 const prisma = require('../prisma');
 const inviteService = require('../services/inviteService');
+const { sendPasswordResetOtp, isSmtpConfigured } = require('../services/emailService');
 const { resolveGradeTier } = require('./scheduleController');
 
 // Valid academy invitation codes for controlled staff onboarding
@@ -21,6 +24,53 @@ const isValidPhoneNumber = (phone) => {
   if (!phone || typeof phone !== 'string') return false;
   const cleaned = phone.replace(/[\s\-()]/g, '');
   return /^(\+91|0)?[6-9]\d{9}$/.test(cleaned);
+};
+
+// Shared identifier validator (Email or 10-digit mobile)
+const validateIdentifier = (identifier) => {
+  const cleanIdentifier = typeof identifier === 'string' ? identifier.trim() : '';
+  if (!cleanIdentifier) {
+    return { valid: false, error: 'Email address or mobile number is required.' };
+  }
+  const isEmail = cleanIdentifier.includes('@');
+  if (isEmail) {
+    if (!isValidEmail(cleanIdentifier)) {
+      return { valid: false, error: 'Please enter a valid email address (e.g. name@gmail.com).' };
+    }
+  } else if (!isValidPhoneNumber(cleanIdentifier)) {
+    return {
+      valid: false,
+      error: 'Please enter a valid 10-digit mobile number starting with 6, 7, 8, or 9 (e.g. 9876543210).'
+    };
+  }
+  return {
+    valid: true,
+    isEmail,
+    cleanIdentifier,
+    normalizedKey: cleanIdentifier.toLowerCase()
+  };
+};
+
+const signAuthToken = (user) =>
+  jwt.sign(
+    {
+      id: user.id,
+      name: user.name,
+      emailOrPhone: user.emailOrPhone,
+      role: user.role
+    },
+    JWT_SECRET,
+    { expiresIn: '7d' }
+  );
+
+const computeResetOtpHash = (userId, otp) =>
+  crypto.createHmac('sha256', JWT_SECRET).update(`${userId}:${otp}`).digest('hex');
+
+const safeHashEquals = (hexA, hexB) => {
+  if (!hexA || !hexB) return false;
+  const bufA = Buffer.from(hexA, 'hex');
+  const bufB = Buffer.from(hexB, 'hex');
+  return bufA.length === bufB.length && crypto.timingSafeEqual(bufA, bufB);
 };
 
 // Seed demo users for local fallback
@@ -89,6 +139,7 @@ const register = async (req, res) => {
     password, 
     role = 'STUDENT',
     inviteCode,
+    googleSignupToken,
     grade,
     subject,
     phone,
@@ -104,30 +155,29 @@ const register = async (req, res) => {
     return res.status(400).json({ error: 'Full name is required.' });
   }
 
-  if (!emailOrPhone || !emailOrPhone.trim()) {
-    return res.status(400).json({ error: 'Email address or mobile number is required.' });
+  const idCheck = validateIdentifier(emailOrPhone);
+  if (!idCheck.valid) {
+    return res.status(400).json({ error: idCheck.error });
   }
 
   if (!password || password.length < 6) {
     return res.status(400).json({ error: 'Password must be at least 6 characters long.' });
   }
 
-  // 2. Strict Email / Phone validation
-  const cleanIdentifier = emailOrPhone.trim();
-  const isEmail = cleanIdentifier.includes('@');
-  if (isEmail) {
-    if (!isValidEmail(cleanIdentifier)) {
-      return res.status(400).json({ 
-        error: 'Please enter a valid email address (e.g. name@gmail.com).' 
-      });
-    }
-  } else {
-    if (!isValidPhoneNumber(cleanIdentifier)) {
-      return res.status(400).json({ 
-        error: 'Please enter a valid 10-digit mobile number starting with 6, 7, 8, or 9 (e.g. 9876543210).' 
-      });
+  // Optional verification if onboarding originated from Google Sign-In
+  if (googleSignupToken) {
+    try {
+      const decoded = jwt.verify(googleSignupToken, JWT_SECRET);
+      if (decoded?.purpose !== 'GOOGLE_REGISTER' || decoded.email !== idCheck.normalizedKey) {
+        return res.status(403).json({ error: 'Google verification mismatch. Please sign in with Google again.' });
+      }
+    } catch (_err) {
+      return res.status(403).json({ error: 'Google verification session expired. Please continue with Google again.' });
     }
   }
+
+  const cleanIdentifier = idCheck.cleanIdentifier;
+  const isEmail = idCheck.isEmail;
 
   // 3. Role-based onboarding security checks (Invite Code Gatekeeper)
   const normalizedRole = role.toUpperCase();
@@ -310,44 +360,37 @@ const login = async (req, res) => {
     return res.status(400).json({ error: 'Email/Phone and password are required.' });
   }
 
-  const cleanIdentifier = emailOrPhone.trim();
-  const isEmail = cleanIdentifier.includes('@');
-  if (isEmail && !isValidEmail(cleanIdentifier)) {
-    return res.status(400).json({ error: 'Please enter a valid email address (e.g. name@gmail.com).' });
+  const idCheck = validateIdentifier(emailOrPhone);
+  if (!idCheck.valid) {
+    return res.status(400).json({ error: idCheck.error });
   }
 
-  const cleanEmail = cleanIdentifier.toLowerCase();
+  if (typeof password !== 'string' || password.length < 6) {
+    return res.status(400).json({ error: 'Password must be at least 6 characters long.' });
+  }
+
+  const cleanEmail = idCheck.normalizedKey;
 
   // 1. Try finding in Render PostgreSQL
   try {
-    const dbUser = await prisma.user.findUnique({
+    const dbUser = await prisma.withDbRetry(() => prisma.user.findUnique({
       where: { emailOrPhone: cleanEmail },
       include: {
         student: { include: { grade: true } },
         teacher: true
       }
-    });
+    }));
 
     if (dbUser) {
       const isMatch = await bcrypt.compare(password, dbUser.passwordHash);
-      if (isMatch) {
-        const token = jwt.sign(
-          { 
-            id: dbUser.id, 
-            name: dbUser.name, 
-            emailOrPhone: dbUser.emailOrPhone, 
-            role: dbUser.role 
-          },
-          JWT_SECRET,
-          { expiresIn: '7d' }
-        );
-
-        return res.json({
-          message: 'Login successful (Authenticated with Render PostgreSQL)',
-          token,
-          user: formatUserResponse(dbUser)
-        });
+      if (!isMatch) {
+        return res.status(401).json({ error: 'Invalid email/phone or password.' });
       }
+      return res.json({
+        message: 'Login successful (Authenticated with Render PostgreSQL)',
+        token: signAuthToken(dbUser),
+        user: formatUserResponse(dbUser)
+      });
     }
   } catch (err) {
     console.warn('Prisma login notice:', err.message);
@@ -539,12 +582,290 @@ const getDemoUsers = (req, res) => {
   });
 };
 
+// POST /api/auth/forgot-password
+const forgotPassword = async (req, res) => {
+  const idCheck = validateIdentifier(req.body?.emailOrPhone);
+  if (!idCheck.valid) {
+    return res.status(400).json({ error: idCheck.error });
+  }
+  if (!idCheck.isEmail) {
+    return res.status(400).json({
+      error: 'Please enter your registered email address to receive an OTP, or contact your Academy Admin to reset a phone-only account.'
+    });
+  }
+
+  const cleanEmail = idCheck.normalizedKey;
+  const otp = crypto.randomInt(100000, 1000000).toString();
+  const expiresAt = new Date(Date.now() + 15 * 60 * 1000);
+  let handledByDb = false;
+
+  try {
+    const dbUser = await prisma.withDbRetry(() => prisma.user.findUnique({ where: { emailOrPhone: cleanEmail } }));
+    handledByDb = true;
+    if (dbUser) {
+      await prisma.withDbRetry(() => prisma.user.update({
+        where: { id: dbUser.id },
+        data: {
+          resetOtpHash: computeResetOtpHash(dbUser.id, otp),
+          resetOtpExpiresAt: expiresAt,
+          resetOtpAttempts: 0
+        }
+      }));
+
+      await sendPasswordResetOtp({
+        toEmail: dbUser.emailOrPhone,
+        userName: dbUser.name,
+        otp,
+        expiresMinutes: 15
+      });
+    }
+  } catch (err) {
+    console.warn('forgotPassword notice:', err.message);
+    if (process.env.NODE_ENV === 'production') {
+      return res.status(503).json({
+        error: 'Unable to process reset email right now. Please try again shortly or contact your Academy Admin.'
+      });
+    }
+  }
+
+  // Non-production offline fallback when PostgreSQL is unavailable
+  if (!handledByDb && process.env.NODE_ENV !== 'production') {
+    const memUser = DEMO_USERS.find(u => u.emailOrPhone.toLowerCase() === cleanEmail);
+    if (memUser) {
+      memUser.resetOtpHash = computeResetOtpHash(memUser.id, otp);
+      memUser.resetOtpExpiresAt = expiresAt;
+      memUser.resetOtpAttempts = 0;
+      await sendPasswordResetOtp({
+        toEmail: memUser.emailOrPhone,
+        userName: memUser.name,
+        otp,
+        expiresMinutes: 15
+      });
+    }
+  }
+
+  return res.json({
+    success: true,
+    smtpConfigured: isSmtpConfigured(),
+    message: 'If an account matches that email, a 6-digit verification code has been sent (valid for 15 minutes).'
+  });
+};
+
+// POST /api/auth/reset-password
+const resetPassword = async (req, res) => {
+  const { emailOrPhone, otp, newPassword } = req.body || {};
+
+  const idCheck = validateIdentifier(emailOrPhone);
+  if (!idCheck.valid) {
+    return res.status(400).json({ error: idCheck.error });
+  }
+  const cleanOtp = typeof otp === 'string' ? otp.trim() : '';
+  if (!/^\d{6}$/.test(cleanOtp)) {
+    return res.status(400).json({ error: 'Please enter a valid 6-digit verification code.' });
+  }
+  if (!newPassword || typeof newPassword !== 'string' || newPassword.length < 6) {
+    return res.status(400).json({ error: 'New password must be at least 6 characters long.' });
+  }
+
+  const cleanEmail = idCheck.normalizedKey;
+  let dbUser = null;
+  let dbReachable = false;
+
+  try {
+    dbUser = await prisma.withDbRetry(() => prisma.user.findUnique({ where: { emailOrPhone: cleanEmail } }));
+    dbReachable = true;
+  } catch (err) {
+    console.warn('resetPassword DB notice:', err.message);
+    if (process.env.NODE_ENV === 'production') {
+      return res.status(503).json({ error: 'Database temporarily unavailable. Please try again.' });
+    }
+  }
+
+  if (dbReachable) {
+    if (!dbUser || !dbUser.resetOtpHash || !dbUser.resetOtpExpiresAt) {
+      return res.status(400).json({ error: 'Invalid or expired verification code.' });
+    }
+    if (new Date() > new Date(dbUser.resetOtpExpiresAt)) {
+      await prisma.withDbRetry(() => prisma.user.update({
+        where: { id: dbUser.id },
+        data: { resetOtpHash: null, resetOtpExpiresAt: null, resetOtpAttempts: 0 }
+      }));
+      return res.status(400).json({ error: 'Verification code has expired. Please request a new one.' });
+    }
+    if ((dbUser.resetOtpAttempts || 0) >= 5) {
+      await prisma.withDbRetry(() => prisma.user.update({
+        where: { id: dbUser.id },
+        data: { resetOtpHash: null, resetOtpExpiresAt: null, resetOtpAttempts: 0 }
+      }));
+      return res.status(429).json({ error: 'Too many incorrect attempts. Please request a new verification code.' });
+    }
+
+    const expectedHash = computeResetOtpHash(dbUser.id, cleanOtp);
+    if (!safeHashEquals(dbUser.resetOtpHash, expectedHash)) {
+      const nextAttempts = (dbUser.resetOtpAttempts || 0) + 1;
+      await prisma.withDbRetry(() => prisma.user.update({
+        where: { id: dbUser.id },
+        data: nextAttempts >= 5
+          ? { resetOtpHash: null, resetOtpExpiresAt: null, resetOtpAttempts: nextAttempts }
+          : { resetOtpAttempts: nextAttempts }
+      }));
+      return res.status(nextAttempts >= 5 ? 429 : 400).json({
+        error: nextAttempts >= 5
+          ? 'Too many incorrect attempts. Please request a new verification code.'
+          : 'Incorrect verification code. Please check and try again.'
+      });
+    }
+
+    const passwordHash = await bcrypt.hash(newPassword, 10);
+    await prisma.withDbRetry(() => prisma.user.update({
+      where: { id: dbUser.id },
+      data: {
+        passwordHash,
+        resetOtpHash: null,
+        resetOtpExpiresAt: null,
+        resetOtpAttempts: 0
+      }
+    }));
+
+    const memMatch = DEMO_USERS.find(u => u.emailOrPhone.toLowerCase() === cleanEmail);
+    if (memMatch) memMatch.passwordHash = passwordHash;
+
+    return res.json({
+      success: true,
+      message: 'Password updated successfully! You can now sign in with your new password.'
+    });
+  }
+
+  // Non-production memory fallback
+  const memUser = DEMO_USERS.find(u => u.emailOrPhone.toLowerCase() === cleanEmail);
+  if (!memUser || !memUser.resetOtpHash || !memUser.resetOtpExpiresAt) {
+    return res.status(400).json({ error: 'Invalid or expired verification code.' });
+  }
+  if (new Date() > new Date(memUser.resetOtpExpiresAt)) {
+    memUser.resetOtpHash = null;
+    memUser.resetOtpExpiresAt = null;
+    return res.status(400).json({ error: 'Verification code has expired. Please request a new one.' });
+  }
+  const expectedMemHash = computeResetOtpHash(memUser.id, cleanOtp);
+  if (!safeHashEquals(memUser.resetOtpHash, expectedMemHash)) {
+    memUser.resetOtpAttempts = (memUser.resetOtpAttempts || 0) + 1;
+    return res.status(400).json({ error: 'Incorrect verification code. Please check and try again.' });
+  }
+  memUser.passwordHash = await bcrypt.hash(newPassword, 10);
+  memUser.resetOtpHash = null;
+  memUser.resetOtpExpiresAt = null;
+  memUser.resetOtpAttempts = 0;
+
+  return res.json({
+    success: true,
+    message: 'Password updated successfully! You can now sign in with your new password.'
+  });
+};
+
+// POST /api/auth/google
+const googleAuth = async (req, res) => {
+  const googleClientId = (process.env.GOOGLE_CLIENT_ID || '').trim();
+  if (!googleClientId) {
+    return res.status(503).json({
+      error: 'Google Sign-In is not configured on the server yet. Please sign in with email and password.'
+    });
+  }
+
+  const { credential } = req.body || {};
+  if (!credential || typeof credential !== 'string') {
+    return res.status(400).json({ error: 'Missing Google sign-in token.' });
+  }
+
+  let payload;
+  try {
+    const client = new OAuth2Client(googleClientId);
+    const ticket = await client.verifyIdToken({
+      idToken: credential,
+      audience: googleClientId
+    });
+    payload = ticket.getPayload();
+  } catch (err) {
+    console.warn('Google token verification failed:', err.message);
+    return res.status(401).json({ error: 'Invalid or expired Google sign-in token.' });
+  }
+
+  if (!payload?.email || !payload.email_verified) {
+    return res.status(401).json({ error: 'Google account email must be verified before signing in.' });
+  }
+
+  const cleanEmail = payload.email.trim().toLowerCase();
+
+  try {
+    const dbUser = await prisma.withDbRetry(() => prisma.user.findUnique({
+      where: { emailOrPhone: cleanEmail },
+      include: {
+        student: { include: { grade: true } },
+        teacher: true
+      }
+    }));
+
+    if (dbUser) {
+      return res.json({
+        status: 'LOGGED_IN',
+        message: 'Signed in with Google successfully.',
+        token: signAuthToken(dbUser),
+        user: formatUserResponse(dbUser)
+      });
+    }
+  } catch (err) {
+    console.warn('Prisma googleAuth lookup notice:', err.message);
+    if (process.env.NODE_ENV === 'production') {
+      return res.status(503).json({ error: 'Database temporarily unavailable. Please try again.' });
+    }
+  }
+
+  // Non-production fallback check
+  if (process.env.NODE_ENV !== 'production') {
+    const memUser = DEMO_USERS.find(u => u.emailOrPhone.toLowerCase() === cleanEmail);
+    if (memUser) {
+      return res.json({
+        status: 'LOGGED_IN',
+        message: 'Signed in with Google successfully.',
+        token: signAuthToken(memUser),
+        user: formatUserResponse(memUser)
+      });
+    }
+  }
+
+  // User does not exist yet -> send short-lived signed token so /register pre-fills verified profile
+  const googleSignupToken = jwt.sign(
+    {
+      email: cleanEmail,
+      name: payload.name || '',
+      googleSub: payload.sub || '',
+      purpose: 'GOOGLE_REGISTER'
+    },
+    JWT_SECRET,
+    { expiresIn: '15m' }
+  );
+
+  return res.json({
+    status: 'NEEDS_REGISTRATION',
+    message: 'Complete your Student profile (Grade & Mobile Number) to finish creating your account.',
+    googleSignupToken,
+    googleProfile: {
+      email: cleanEmail,
+      name: payload.name || '',
+      picture: payload.picture || ''
+    }
+  });
+};
+
 module.exports = {
   isValidEmail,
   isValidPhoneNumber,
+  validateIdentifier,
   register,
   login,
   getMe,
   updateProfile,
-  getDemoUsers
+  getDemoUsers,
+  forgotPassword,
+  resetPassword,
+  googleAuth
 };
