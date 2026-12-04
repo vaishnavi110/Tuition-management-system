@@ -701,13 +701,17 @@ async function runTestSuite() {
     assert(typeof payConfigRes.data.hasValidKeys === 'boolean', 'Config exposes hasValidKeys flag for sandbox fallback');
     assert(payConfigRes.data.currency === 'INR', 'Config currency is INR');
 
+    const payNow = new Date();
+    const payMonth = payNow.getMonth() + 1;
+    const payYear = payNow.getFullYear();
+
     // 14.2 Create Razorpay / Sandbox order
     const createOrderRes = await request('POST', '/payment/create-order', {
       amount: 1000,
       studentName: 'Aryan Sharma',
-      receiptId: 'INV-202611-001',
-      month: 11,
-      year: 2026
+      receiptId: `INV-${payYear}${String(payMonth).padStart(2, '0')}-001`,
+      month: payMonth,
+      year: payYear
     }, studentToken);
     assert(createOrderRes.status === 201, 'Razorpay order created cleanly (HTTP 201)');
     assert(Boolean(createOrderRes.data?.order?.id), 'Created order has an order ID');
@@ -722,8 +726,8 @@ async function runTestSuite() {
       amount: 1000,
       paymentMethod: 'UPI',
       studentName: 'Aryan Sharma',
-      month: 11,
-      year: 2026
+      month: payMonth,
+      year: payYear
     }, studentToken);
     assert(verifyPayRes.status === 200, 'Payment verification endpoint responds with HTTP 200');
     assert(verifyPayRes.data?.payment?.status === 'PAID', 'Payment status confirmed as PAID');
@@ -731,7 +735,7 @@ async function runTestSuite() {
     assert(verifyPayRes.data?.invoice?.razorpayPaymentId === testPayId, 'Persisted invoice stores exact Razorpay Payment ID for digital receipt');
 
     // 14.4 Confirm /api/billing/my-invoice reflects persistent PAID status across reloads
-    const paidStudentInvRes = await request('GET', '/billing/my-invoice', null, studentToken);
+    const paidStudentInvRes = await request('GET', `/billing/my-invoice?month=${payMonth}&year=${payYear}`, null, studentToken);
     assert(paidStudentInvRes.status === 200, 'Student reloads monthly invoice after payment');
     assert(paidStudentInvRes.data?.invoice?.status === 'PAID', 'Reloaded student invoice remains PAID');
     assert(paidStudentInvRes.data?.invoice?.razorpayPaymentId === testPayId, 'Reloaded student invoice retains digital receipt Payment ID');
@@ -739,8 +743,8 @@ async function runTestSuite() {
     // 14.5 Reset demo invoice back to UNPAID cleanly
     const resetDemoRes = await request('POST', '/payment/reset-demo', {
       studentName: 'Aryan Sharma',
-      month: 11,
-      year: 2026
+      month: payMonth,
+      year: payYear
     }, studentToken);
     assert(resetDemoRes.status === 200, 'Demo invoice reset endpoint responds with HTTP 200');
 
@@ -757,8 +761,8 @@ async function runTestSuite() {
             method: 'upi',
             notes: {
               studentName: 'Aryan Sharma',
-              month: '11',
-              year: '2026'
+              month: String(payMonth),
+              year: String(payYear)
             }
           }
         }
@@ -771,8 +775,8 @@ async function runTestSuite() {
     // Reset again so demo environment stays clean for initial walkthrough
     await request('POST', '/payment/reset-demo', {
       studentName: 'Aryan Sharma',
-      month: 11,
-      year: 2026
+      month: payMonth,
+      year: payYear
     }, studentToken);
 
     // -------------------------------------------------------------------------
