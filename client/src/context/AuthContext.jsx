@@ -113,6 +113,46 @@ export const AuthProvider = ({ children }) => {
     return await login(target.email, target.password);
   };
 
+  // Sign in / verify Google OAuth ID token
+  const loginWithGoogle = async (credential) => {
+    setError(null);
+    try {
+      const res = await axios.post('/api/auth/google', { credential });
+      if (res.data?.status === 'LOGGED_IN') {
+        const { token: receivedToken, user: receivedUser } = res.data;
+        localStorage.setItem('tuition_token', receivedToken);
+        axios.defaults.headers.common['Authorization'] = `Bearer ${receivedToken}`;
+        setToken(receivedToken);
+        setUser(receivedUser);
+      }
+      return res.data;
+    } catch (err) {
+      const message = err.response?.data?.error || 'Google Sign-In failed. Please try again.';
+      setError(message);
+      throw new Error(message);
+    }
+  };
+
+  // Request 6-digit password reset OTP
+  const requestPasswordReset = async (emailOrPhone) => {
+    try {
+      const res = await axios.post('/api/auth/forgot-password', { emailOrPhone });
+      return res.data;
+    } catch (err) {
+      throw new Error(err.response?.data?.error || 'Failed to send password reset code.');
+    }
+  };
+
+  // Verify OTP and set new password
+  const confirmPasswordReset = async ({ emailOrPhone, otp, newPassword }) => {
+    try {
+      const res = await axios.post('/api/auth/reset-password', { emailOrPhone, otp, newPassword });
+      return res.data;
+    } catch (err) {
+      throw new Error(err.response?.data?.error || 'Failed to reset password.');
+    }
+  };
+
   // Logout
   const logout = () => {
     localStorage.removeItem('tuition_token');
@@ -127,6 +167,9 @@ export const AuthProvider = ({ children }) => {
       token, 
       role: user?.role, 
       login, 
+      loginWithGoogle,
+      requestPasswordReset,
+      confirmPasswordReset,
       registerUser, 
       updateProfile, 
       quickLogin, 

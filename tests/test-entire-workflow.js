@@ -948,7 +948,7 @@ async function runTestSuite() {
     // -------------------------------------------------------------------------
     console.log('\n--- 18. Security Hardening, RBAC, Ownership & Upload Checks ---');
 
-    const healthResp = await fetch('http://localhost:5000/api/health');
+    const healthResp = await fetch(`${API_BASE}/health`);
     assert(healthResp.headers.get('x-content-type-options') === 'nosniff', 'API sets X-Content-Type-Options: nosniff');
     assert(healthResp.headers.get('x-frame-options') === 'DENY', 'API sets X-Frame-Options: DENY');
     assert(!healthResp.headers.get('x-powered-by'), 'API removes X-Powered-By header');
@@ -1023,9 +1023,89 @@ async function runTestSuite() {
     assert(adminSelfDeleteRes.status === 400, 'Administrator cannot delete own active account (HTTP 400)');
 
     // -------------------------------------------------------------------------
-    // 19. Automated Teardown of Temporary Test Users
+    // 19. Auth Validation, Forgot Password OTP, Admin Reset Fallback & Google Auth Guards
     // -------------------------------------------------------------------------
-    console.log('\n--- 19. Automated Teardown of Temporary Test Users ---');
+    console.log('\n--- 19. Auth Validation, Password Reset & Google OAuth Guards ---');
+
+    const badEmailLoginRes = await request('POST', '/auth/login', { emailOrPhone: 'not-an-email', password: 'password123' });
+    assert(badEmailLoginRes.status === 400, 'Login rejects malformed email format with HTTP 400');
+
+    const badPhoneLoginRes = await request('POST', '/auth/login', { emailOrPhone: '12345', password: 'password123' });
+    assert(badPhoneLoginRes.status === 400, 'Login rejects invalid mobile number with HTTP 400');
+
+    const shortPwLoginRes = await request('POST', '/auth/login', { emailOrPhone: 'student@tuition.com', password: '123' });
+    assert(shortPwLoginRes.status === 400, 'Login rejects password shorter than 6 characters with HTTP 400');
+
+    const badForgotEmailRes = await request('POST', '/auth/forgot-password', { emailOrPhone: 'bad-email' });
+    assert(badForgotEmailRes.status === 400, 'Forgot-password validates email format (HTTP 400)');
+
+    const unknownForgotRes = await request('POST', '/auth/forgot-password', { emailOrPhone: 'unknown.user.check@gmail.com' });
+    assert(unknownForgotRes.status === 200 && unknownForgotRes.data.success === true, 'Forgot-password returns neutral HTTP 200 to prevent account enumeration');
+
+    const resetEmail = `reset.flow.${Date.now()}@gmail.com`;
+    const resetStudentReg = await request('POST', '/auth/register', {
+      name: 'Reset Flow Student',
+      emailOrPhone: resetEmail,
+      phone: '9876543219',
+      password: 'OldPassword123',
+      role: 'STUDENT',
+      grade: 'Grade 10 (Board)'
+    });
+    assert(resetStudentReg.status === 201, 'Temporary student created for password reset verification');
+    const resetStudentUserId = resetStudentReg.data?.user?.id;
+    if (resetStudentUserId) createdTestUserIds.push(resetStudentUserId);
+
+    const reqOtpRes = await request('POST', '/auth/forgot-password', { emailOrPhone: resetEmail });
+    assert(reqOtpRes.status === 200 && reqOtpRes.data.success === true, 'Forgot-password accepts registered student email and stores OTP');
+
+    const wrongOtpRes = await request('POST', '/auth/reset-password', {
+      emailOrPhone: resetEmail,
+      otp: '000000',
+      newPassword: 'UpdatedPass99'
+    });
+    assert(wrongOtpRes.status === 400, 'Reset-password rejects incorrect 6-digit OTP (HTTP 400)');
+
+    const malformedOtpRes = await request('POST', '/auth/reset-password', {
+      emailOrPhone: resetEmail,
+      otp: 'abc',
+      newPassword: 'UpdatedPass99'
+    });
+    assert(malformedOtpRes.status === 400, 'Reset-password rejects non-6-digit OTP format (HTTP 400)');
+
+    const studentResetForbidden = await request('POST', `/admin/users/${resetStudentUserId}/reset-password`, {
+      newPassword: 'HackPassword99'
+    }, freshStudentToken);
+    assert(studentResetForbidden.status === 403, 'Non-admin cannot call /api/admin/users/:id/reset-password (HTTP 403)');
+
+    const adminShortPwRes = await request('POST', `/admin/users/${resetStudentUserId}/reset-password`, {
+      newPassword: '123'
+    }, adminToken);
+    assert(adminShortPwRes.status === 400, 'Admin password reset enforces minimum 6-character length (HTTP 400)');
+
+    const adminResetOk = await request('POST', `/admin/users/${resetStudentUserId}/reset-password`, {
+      newPassword: 'NewTempPass99'
+    }, adminToken);
+    assert(adminResetOk.status === 200 && adminResetOk.data.success === true, 'Admin fallback password reset succeeds cleanly (HTTP 200)');
+
+    const oldPwLoginFail = await request('POST', '/auth/login', {
+      emailOrPhone: resetEmail,
+      password: 'OldPassword123'
+    });
+    assert(oldPwLoginFail.status === 401, 'Old password is invalidated immediately after Admin password reset (HTTP 401)');
+
+    const newPwLoginOk = await request('POST', '/auth/login', {
+      emailOrPhone: resetEmail,
+      password: 'NewTempPass99'
+    });
+    assert(newPwLoginOk.status === 200 && Boolean(newPwLoginOk.data.token), 'Student signs in immediately with reset temporary password');
+
+    const googleGuardRes = await request('POST', '/auth/google', {});
+    assert([400, 401, 503].includes(googleGuardRes.status), `Google auth endpoint safely guards unconfigured or empty token (HTTP ${googleGuardRes.status})`);
+
+    // -------------------------------------------------------------------------
+    // 20. Automated Teardown of Temporary Test Users
+    // -------------------------------------------------------------------------
+    console.log('\n--- 20. Automated Teardown of Temporary Test Users ---');
     let cleanupSuccess = 0;
     for (const userId of createdTestUserIds) {
       try {
