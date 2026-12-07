@@ -1329,7 +1329,7 @@ export default function DashboardPage() {
 
   const handleSignOut = () => {
     logout();
-    navigate('/');
+    navigate('/login');
   };
 
   // Admin Simulator calculations (covers LKG through 12th Standard)
