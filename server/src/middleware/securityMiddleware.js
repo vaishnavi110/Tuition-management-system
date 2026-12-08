@@ -9,6 +9,7 @@ const securityHeaders = (req, res, next) => {
   res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
   res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
   res.setHeader('Cross-Origin-Resource-Policy', 'same-site');
+  res.setHeader('Cross-Origin-Opener-Policy', 'same-origin-allow-popups');
   if (IS_PROD) {
     res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
   }
@@ -16,27 +17,49 @@ const securityHeaders = (req, res, next) => {
 };
 
 /**
- * Configures CORS origin checking using CORS_ORIGIN / CLIENT_URL in production.
+ * Configures CORS origin checking using CORS_ORIGIN / CLIENT_URL / RENDER_EXTERNAL_URL
+ * plus automatic same-origin support in production (for single-URL hosting).
  */
 const getCorsOptions = () => {
-  const configuredOrigins = [process.env.CORS_ORIGIN, process.env.CLIENT_URL]
+  const configuredOrigins = [
+    process.env.CORS_ORIGIN,
+    process.env.CLIENT_URL,
+    process.env.RENDER_EXTERNAL_URL
+  ]
     .filter(Boolean)
     .flatMap((entry) => entry.split(',').map((item) => item.trim()).filter(Boolean));
 
-  if (!IS_PROD && configuredOrigins.length === 0) {
-    return { origin: true, credentials: true };
-  }
-
   const allowedSet = new Set(configuredOrigins);
-  return {
-    origin: (origin, callback) => {
-      // Allow same-origin / server-to-server requests (no Origin header) and whitelisted origins
-      if (!origin || allowedSet.has(origin)) {
-        return callback(null, true);
+
+  return (req, callback) => {
+    const originHeader = req.get('origin');
+
+    // Allow server-to-server / no-Origin requests
+    if (!originHeader) {
+      return callback(null, { origin: true, credentials: true });
+    }
+
+    // In local dev without explicit origins configured, allow dev origin
+    if (!IS_PROD && allowedSet.size === 0) {
+      return callback(null, { origin: true, credentials: true });
+    }
+
+    if (allowedSet.has(originHeader)) {
+      return callback(null, { origin: true, credentials: true });
+    }
+
+    // Allow same-origin requests on single-URL deployments (e.g. Render Web Service serving client/dist)
+    try {
+      const parsedOrigin = new URL(originHeader);
+      const reqHost = (req.get('x-forwarded-host') || req.get('host') || '').split(',')[0].trim();
+      if (reqHost && parsedOrigin.host === reqHost && (!IS_PROD || parsedOrigin.protocol === 'https:')) {
+        return callback(null, { origin: true, credentials: true });
       }
-      return callback(new Error('Origin not allowed by CORS policy'));
-    },
-    credentials: true
+    } catch (_err) {
+      // Fall through to reject malformed Origin
+    }
+
+    return callback(null, { origin: false });
   };
 };
 

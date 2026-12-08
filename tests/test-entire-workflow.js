@@ -951,6 +951,7 @@ async function runTestSuite() {
     const healthResp = await fetch(`${API_BASE}/health`);
     assert(healthResp.headers.get('x-content-type-options') === 'nosniff', 'API sets X-Content-Type-Options: nosniff');
     assert(healthResp.headers.get('x-frame-options') === 'DENY', 'API sets X-Frame-Options: DENY');
+    assert(healthResp.headers.get('cross-origin-opener-policy') === 'same-origin-allow-popups', 'Server sets Cross-Origin-Opener-Policy: same-origin-allow-popups');
     assert(!healthResp.headers.get('x-powered-by'), 'API removes X-Powered-By header');
 
     const studentAllLogsRes = await request('GET', '/logs/all', null, studentToken);
