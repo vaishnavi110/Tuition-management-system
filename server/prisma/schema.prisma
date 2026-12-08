@@ -36,6 +36,12 @@ enum HomeworkStatus {
   REVIEWED
 }
 
+enum InviteStatus {
+  ACTIVE
+  USED
+  REVOKED
+}
+
 model User {
   id                String          @id @default(uuid())
   name              String
@@ -164,5 +170,17 @@ model Homework {
   submittedAt          DateTime?
   reviewedAt           DateTime?
   createdAt            DateTime       @default(now())
+}
+
+model InviteCode {
+  id        String       @id @default(uuid())
+  code      String       @unique
+  role      Role         @default(TEACHER)
+  subject   String?
+  createdBy String?
+  status    InviteStatus @default(ACTIVE)
+  usedBy    String?
+  usedAt    DateTime?
+  createdAt DateTime     @default(now())
 }
 

@@ -1102,10 +1102,20 @@ async function runTestSuite() {
     const googleGuardRes = await request('POST', '/auth/google', {});
     assert([400, 401, 503].includes(googleGuardRes.status), `Google auth endpoint safely guards unconfigured or empty token (HTTP ${googleGuardRes.status})`);
 
+    const spaRootOrigin = API_BASE.replace(/\/api\/?$/, '');
+    const spaLoginResp = await fetch(`${spaRootOrigin}/login`);
+    assert(
+      spaLoginResp.status === 200 && (spaLoginResp.headers.get('content-type') || '').includes('text/html'),
+      'Single-URL server serves built React SPA HTML on client routes (/login)'
+    );
+
+    const api404Resp = await fetch(`${API_BASE}/non-existent-endpoint-check`);
+    assert(api404Resp.status === 404, 'Unknown /api/* routes return HTTP 404 instead of SPA index.html');
+
     // -------------------------------------------------------------------------
-    // 20. Automated Teardown of Temporary Test Users
+    // 20. Automated Teardown of Temporary Test Users & Test Invite Codes
     // -------------------------------------------------------------------------
-    console.log('\n--- 20. Automated Teardown of Temporary Test Users ---');
+    console.log('\n--- 20. Automated Teardown of Temporary Test Users & Invites ---');
     let cleanupSuccess = 0;
     for (const userId of createdTestUserIds) {
       try {
@@ -1121,6 +1131,14 @@ async function runTestSuite() {
       }
     }
     assert(cleanupSuccess === createdTestUserIds.length, `All ${createdTestUserIds.length} temporary test users successfully purged from database`);
+
+    const tempInviteCodes = [dynamicCode, revokeTestCode].filter(Boolean);
+    let inviteCleanupCount = 0;
+    for (const code of tempInviteCodes) {
+      const purgeRes = await request('DELETE', `/admin/invites/${code}?purge=true`, null, adminToken);
+      if (purgeRes.status === 200) inviteCleanupCount++;
+    }
+    assert(inviteCleanupCount === tempInviteCodes.length, `All ${tempInviteCodes.length} temporary test invite codes purged cleanly from PostgreSQL`);
 
     // -------------------------------------------------------------------------
     // SUMMARY

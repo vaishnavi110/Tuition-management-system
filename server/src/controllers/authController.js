@@ -184,7 +184,7 @@ const register = async (req, res) => {
   let assignedSubjectFromInvite = null;
 
   if (normalizedRole === 'TEACHER' || normalizedRole === 'ADMIN') {
-    const inviteResult = inviteService.validateAndRedeemInvite(
+    const inviteResult = await inviteService.validateAndRedeemInvite(
       inviteCode,
       normalizedRole,
       cleanIdentifier,
