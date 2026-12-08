@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
-import { useNavigate, Link, useSearchParams } from 'react-router-dom';
+import { useNavigate, Link, useSearchParams, useLocation } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
+import { isValidEmail, isValidPhoneNumber } from '../utils/validation';
 import { 
   GraduationCap, 
   ArrowRight, 
@@ -19,33 +20,24 @@ import {
   Info
 } from 'lucide-react';
 
-// Strict Validation helpers
-const isValidEmail = (email) => {
-  if (!email || typeof email !== 'string') return false;
-  const emailRegex = /^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/;
-  return emailRegex.test(email.trim());
-};
-
-const isValidPhoneNumber = (phoneNumber) => {
-  if (!phoneNumber || typeof phoneNumber !== 'string') return false;
-  const cleaned = phoneNumber.replace(/[\s\-()]/g, '');
-  return /^(\+91|0)?[6-9]\d{9}$/.test(cleaned);
-};
-
 export default function RegisterPage() {
   const { registerUser, error, setError, user } = useAuth();
   const navigate = useNavigate();
+  const location = useLocation();
   const [searchParams] = useSearchParams();
 
+  const googleProfile = location.state?.googleProfile || null;
+  const googleSignupToken = location.state?.googleSignupToken || '';
+
   // URL query params support (e.g. /register?role=TEACHER&code=TUTOR-2026-INVITE&subject=Chemistry)
-  const initialRole = searchParams.get('role')?.toUpperCase() || 'STUDENT';
+  const initialRole = googleSignupToken ? 'STUDENT' : (searchParams.get('role')?.toUpperCase() || 'STUDENT');
   const initialCode = searchParams.get('code') || '';
   const initialSubject = searchParams.get('subject') || 'Mathematics';
 
   const [role, setRole] = useState(initialRole); // STUDENT | TEACHER | ADMIN
   const [inviteCode, setInviteCode] = useState(initialCode);
-  const [name, setName] = useState('');
-  const [emailOrPhone, setEmailOrPhone] = useState('');
+  const [name, setName] = useState(googleProfile?.name || '');
+  const [emailOrPhone, setEmailOrPhone] = useState(googleProfile?.email || '');
   const [phone, setPhone] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
@@ -129,6 +121,7 @@ export default function RegisterPage() {
         phone,
         password,
         role,
+        googleSignupToken: googleSignupToken || undefined,
         inviteCode: role !== 'STUDENT' ? inviteCode.trim() : undefined,
         grade: role === 'STUDENT' ? grade : undefined,
         parentName: role === 'STUDENT' ? parentName : undefined,
@@ -241,6 +234,16 @@ export default function RegisterPage() {
             )}
           </div>
 
+          {/* Google Verified Onboarding Banner */}
+          {googleProfile?.email && (
+            <div className="mb-5 p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-semibold flex items-start gap-2">
+              <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5 text-emerald-600" />
+              <span>
+                Google email verified ({googleProfile.email}). Select your Grade, add your Mobile Number, and set a backup password to finish.
+              </span>
+            </div>
+          )}
+
           {/* Error Banner */}
           {(error || validationError) && (
             <div className="mb-5 p-3 rounded-xl bg-red-50 border border-red-200 text-red-600 text-xs font-semibold flex items-center gap-2">
@@ -322,16 +325,26 @@ export default function RegisterPage() {
 
             {/* Email / Username */}
             <div>
-              <label className="text-xs font-bold text-slate-700 block mb-1">Email Address (Login ID)</label>
+              <div className="flex items-center justify-between mb-1">
+                <label className="text-xs font-bold text-slate-700">Email Address (Login ID)</label>
+                {googleSignupToken && (
+                  <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
+                    Verified with Google
+                  </span>
+                )}
+              </div>
               <div className="relative">
                 <Mail className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
                 <input
                   type="email"
                   required
+                  readOnly={Boolean(googleSignupToken)}
                   placeholder="name@example.com"
                   value={emailOrPhone}
                   onChange={(e) => setEmailOrPhone(e.target.value)}
-                  className="w-full pl-10 pr-3.5 py-2.5 rounded-xl border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600 transition-all bg-white"
+                  className={`w-full pl-10 pr-3.5 py-2.5 rounded-xl border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600 transition-all ${
+                    googleSignupToken ? 'bg-slate-50 text-slate-600 cursor-not-allowed' : 'bg-white'
+                  }`}
                 />
               </div>
             </div>

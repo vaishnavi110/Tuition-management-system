@@ -1,3 +1,4 @@
+const bcrypt = require('bcryptjs');
 const prisma = require('../prisma');
 
 // In-memory fallback dataset in case of DB connectivity interruptions
@@ -308,6 +309,46 @@ const deleteAdminUser = async (req, res) => {
   res.json({ message: 'User account removed from directory.' });
 };
 
+// POST /api/admin/users/:id/reset-password
+// Admin fallback: lets Academy Director set a temporary password for a user
+const resetUserPassword = async (req, res) => {
+  const { id } = req.params;
+  const { newPassword } = req.body;
+
+  if (!id || typeof id !== 'string') {
+    return res.status(400).json({ error: 'Valid user ID is required.' });
+  }
+  if (!newPassword || typeof newPassword !== 'string' || newPassword.length < 6) {
+    return res.status(400).json({ error: 'Temporary password must be at least 6 characters long.' });
+  }
+
+  try {
+    const targetUser = await prisma.withDbRetry(() => prisma.user.findUnique({ where: { id } }));
+    if (!targetUser) {
+      return res.status(404).json({ error: 'User account not found.' });
+    }
+
+    const passwordHash = await bcrypt.hash(newPassword, 10);
+    await prisma.withDbRetry(() => prisma.user.update({
+      where: { id },
+      data: {
+        passwordHash,
+        resetOtpHash: null,
+        resetOtpExpiresAt: null,
+        resetOtpAttempts: 0
+      }
+    }));
+
+    return res.json({
+      success: true,
+      message: `Password reset successfully for ${targetUser.name}.`
+    });
+  } catch (err) {
+    console.warn('Prisma resetUserPassword notice:', err.message);
+    return res.status(500).json({ error: 'Failed to reset user password. Please try again.' });
+  }
+};
+
 const inviteService = require('../services/inviteService');
 
 // GET /api/admin/invites
@@ -369,6 +410,7 @@ const revokeAdminInvite = async (req, res) => {
 module.exports = {
   getAdminUsers,
   deleteAdminUser,
+  resetUserPassword,
   getAdminInvites,
   createAdminInvite,
   revokeAdminInvite,

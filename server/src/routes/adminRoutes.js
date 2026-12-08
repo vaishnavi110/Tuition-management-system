@@ -3,6 +3,7 @@ const router = express.Router();
 const { 
   getAdminUsers, 
   deleteAdminUser,
+  resetUserPassword,
   getAdminInvites,
   createAdminInvite,
   revokeAdminInvite
@@ -12,6 +13,7 @@ const { verifyToken, requireRole } = require('../middleware/authMiddleware');
 // All admin routes strictly require valid JWT and ADMIN role
 router.get('/users', verifyToken, requireRole('ADMIN'), getAdminUsers);
 router.delete('/users/:id', verifyToken, requireRole('ADMIN'), deleteAdminUser);
+router.post('/users/:id/reset-password', verifyToken, requireRole('ADMIN'), resetUserPassword);
 
 // Invitation code manager endpoints
 router.get('/invites', verifyToken, requireRole('ADMIN'), getAdminInvites);
