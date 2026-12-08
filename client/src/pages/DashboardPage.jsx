@@ -48,9 +48,15 @@ import {
 } from 'lucide-react';
 
 export default function DashboardPage() {
-  const { user, logout, quickLogin, updateProfile } = useAuth();
+  const { user, loading: authLoading, logout, quickLogin, updateProfile } = useAuth();
   const navigate = useNavigate();
   const role = user?.role || 'STUDENT';
+
+  useEffect(() => {
+    if (!authLoading && !user) {
+      navigate('/login', { replace: true });
+    }
+  }, [authLoading, user, navigate]);
 
   // Data states from API
   const [grades, setGrades] = useState([]);
@@ -603,7 +609,9 @@ export default function DashboardPage() {
 
   // Fetch initial data (or refresh for a selected billing month/year)
   useEffect(() => {
-    fetchData(billingMonth, billingYear);
+    if (user) {
+      fetchData(billingMonth, billingYear);
+    }
   }, [user]);
 
   const fetchData = async (targetMonth = billingMonth, targetYear = billingYear) => {
@@ -1589,7 +1597,16 @@ export default function DashboardPage() {
     return 'Dashboard';
   };
 
-  if (!user) return null;
+  if (authLoading || !user) {
+    return (
+      <div className="min-h-screen bg-slate-50 flex flex-col items-center justify-center p-4 text-center">
+        <div className="w-10 h-10 border-4 border-indigo-200 border-t-indigo-600 rounded-full animate-spin mb-3" />
+        <p className="text-xs font-semibold text-slate-500">
+          {authLoading ? 'Loading your academy portal...' : 'Redirecting to Sign In...'}
+        </p>
+      </div>
+    );
+  }
 
   return (
     <div className="flex h-screen bg-slate-50 text-slate-900 overflow-hidden font-sans selection:bg-indigo-500 selection:text-white">
@@ -1976,7 +1993,7 @@ export default function DashboardPage() {
                     Welcome back, {user.name} 👋
                   </h2>
                   <p className="text-sm text-slate-500 mt-1">
-                    {user.grade || 'Grade 10'} &bull; Mathematics &bull; Fee rate: ₹{user.hourlyRate || 400} per hour
+                    {user.grade || 'Standard Grade'} &bull; 1-on-1 Classes &bull; Fee rate: ₹{user.hourlyRate || 400} per hour
                   </p>
                 </div>
 
@@ -1990,7 +2007,11 @@ export default function DashboardPage() {
                   </button>
                   <div className="flex items-center space-x-2 text-xs font-semibold px-3 py-2 rounded-xl bg-indigo-50 text-indigo-700 border border-indigo-200">
                     <Clock className="w-4 h-4 text-indigo-500" />
-                    <span>Today's Class Ready</span>
+                    <span>
+                      {sessions.filter(s => s.status !== 'CANCELLED').length > 0
+                        ? `${sessions.filter(s => s.status !== 'CANCELLED').length} Scheduled`
+                        : 'No Classes Yet'}
+                    </span>
                   </div>
                 </div>
               </div>
@@ -2022,7 +2043,16 @@ export default function DashboardPage() {
                 Your Scheduled 1-on-1 Classes
               </h3>
 
-              {sessions.filter(s => s.status !== 'CANCELLED').map((s) => {
+              {sessions.filter(s => s.status !== 'CANCELLED').length === 0 ? (
+                <div className="p-8 rounded-2xl bg-white border border-dashed border-slate-300 text-center space-y-2">
+                  <Calendar className="w-8 h-8 text-slate-300 mx-auto" />
+                  <h4 className="text-sm font-bold text-slate-700">No upcoming 1-on-1 classes scheduled</h4>
+                  <p className="text-xs text-slate-500 max-w-md mx-auto">
+                    Your teacher or academy coordinator will schedule your next live Google Meet session here.
+                  </p>
+                </div>
+              ) : (
+              sessions.filter(s => s.status !== 'CANCELLED').map((s) => {
                 const attendance = attendanceRecords[s.id];
                 const linkOpened = attendance?.status === 'LINK_OPENED' || attendance?.linkOpenedDisplay;
 
@@ -2048,7 +2078,7 @@ export default function DashboardPage() {
                         {linkOpened && (
                           <div className="mt-2 text-xs font-medium text-blue-700 flex items-center gap-1.5 bg-blue-50/70 px-2.5 py-1 rounded-lg border border-blue-100">
                             <Clock className="w-3.5 h-3.5 text-blue-600" />
-                            <span>Join time recorded at ${attendance.linkOpenedDisplay}. Attendance confirmed by teacher.</span>
+                            <span>Join time recorded at {attendance.linkOpenedDisplay}. Teacher will confirm attendance after class.</span>
                           </div>
                         )}
                       </div>
@@ -2073,7 +2103,8 @@ export default function DashboardPage() {
                     </div>
                   </div>
                 );
-              })}
+              })
+              )}
             </div>
 
             )}
