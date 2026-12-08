@@ -120,7 +120,7 @@ const getAdminUsers = async (req, res) => {
       orderBy: { createdAt: 'desc' }
     }));
 
-    if (users && users.length > 0) {
+    if (users) {
       const students = [];
       const teachers = [];
       const admins = [];
@@ -354,7 +354,7 @@ const inviteService = require('../services/inviteService');
 // GET /api/admin/invites
 const getAdminInvites = async (req, res) => {
   try {
-    const invites = inviteService.listInvites();
+    const invites = await inviteService.listInvites();
     res.json({
       success: true,
       invites
@@ -369,9 +369,9 @@ const getAdminInvites = async (req, res) => {
 const createAdminInvite = async (req, res) => {
   try {
     const { role, subject, customCode } = req.body;
-    const createdBy = req.user?.name || 'Managing Director Sharma';
+    const createdBy = req.user?.name || 'Academy Director';
 
-    const newInvite = inviteService.createInvite({
+    const newInvite = await inviteService.createInvite({
       role: role || 'TEACHER',
       subject: subject || 'General Studies',
       customCode,
@@ -393,13 +393,14 @@ const createAdminInvite = async (req, res) => {
 const revokeAdminInvite = async (req, res) => {
   try {
     const { code } = req.params;
-    const success = inviteService.revokeInvite(code);
+    const purge = req.query?.purge === 'true';
+    const success = await inviteService.revokeInvite(code, { purge });
     if (!success) {
       return res.status(404).json({ error: 'Invitation code not found' });
     }
     res.json({
       success: true,
-      message: `Invitation code ${code} revoked successfully`
+      message: purge ? `Invitation code ${code} purged successfully` : `Invitation code ${code} revoked successfully`
     });
   } catch (error) {
     console.error('revokeAdminInvite error:', error);

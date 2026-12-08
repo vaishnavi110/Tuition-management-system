@@ -120,7 +120,7 @@ const getHomeworkList = async (req, res) => {
       orderBy: { createdAt: 'desc' }
     });
 
-    if (dbHomeworks && dbHomeworks.length > 0) {
+    if (dbHomeworks) {
       let formatted = dbHomeworks.map(formatDbHomework);
       const normalizedUserName = name ? name.trim().toLowerCase() : '';
       if (role === 'STUDENT') {

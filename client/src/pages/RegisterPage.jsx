@@ -271,7 +271,11 @@ export default function RegisterPage() {
                 <input
                   type="text"
                   required
-                  placeholder={role === 'TEACHER' ? 'e.g. TUTOR-2026-INVITE' : 'e.g. ADMIN-SUPER-2026'}
+                  placeholder={
+                    import.meta.env.VITE_ENABLE_DEMO_MODE === 'true'
+                      ? (role === 'TEACHER' ? 'e.g. TUTOR-2026-INVITE' : 'e.g. ADMIN-SUPER-2026')
+                      : 'Enter academy invitation code'
+                  }
                   value={inviteCode}
                   onChange={(e) => setInviteCode(e.target.value.toUpperCase())}
                   className="w-full px-3.5 py-2.5 rounded-xl border border-indigo-300 text-sm font-mono tracking-wider font-bold text-indigo-900 bg-white uppercase focus:ring-2 focus:ring-indigo-500/20"
@@ -279,13 +283,15 @@ export default function RegisterPage() {
 
                 <div className="flex items-center justify-between text-[11px] text-indigo-700">
                   <span>Enter the invitation code issued by the academy.</span>
-                  <button
-                    type="button"
-                    onClick={() => setInviteCode(role === 'TEACHER' ? 'TUTOR-2026-INVITE' : 'ADMIN-SUPER-2026')}
-                    className="text-xs font-bold underline text-indigo-800 hover:text-indigo-950"
-                  >
-                    Fill Demo Code
-                  </button>
+                  {import.meta.env.VITE_ENABLE_DEMO_MODE === 'true' && (
+                    <button
+                      type="button"
+                      onClick={() => setInviteCode(role === 'TEACHER' ? 'TUTOR-2026-INVITE' : 'ADMIN-SUPER-2026')}
+                      className="text-xs font-bold underline text-indigo-800 hover:text-indigo-950"
+                    >
+                      Fill Demo Code
+                    </button>
+                  )}
                 </div>
               </div>
             )}

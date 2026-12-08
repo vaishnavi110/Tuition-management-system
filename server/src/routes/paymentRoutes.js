@@ -191,6 +191,7 @@ router.post('/verify', verifyToken, async (req, res) => {
     const keyId = process.env.RAZORPAY_KEY_ID || '';
     const keySecret = process.env.RAZORPAY_KEY_SECRET || '';
     const isLiveMode = Boolean(keyId.startsWith('rzp_live_') && keySecret && !keySecret.includes('placeholder'));
+    const allowStagingTestPayments = process.env.ALLOW_TEST_PAYMENTS === 'true' && !hasConfiguredRazorpayKeys();
     const isSandboxOrder = !orderId || String(orderId).startsWith('order_test_');
     let isSignatureValid = false;
 
@@ -204,11 +205,11 @@ router.post('/verify', verifyToken, async (req, res) => {
       if (!isSignatureValid) {
         return res.status(400).json({ success: false, message: 'Invalid Razorpay payment signature' });
       }
-    } else if (isLiveMode || IS_PROD) {
-      // Strictly reject unsigned verifications in production / live mode
+    } else if (isLiveMode || (IS_PROD && !allowStagingTestPayments)) {
+      // Strictly reject unsigned verifications in production / live mode unless staging test payments are explicitly opted in without real keys
       return res.status(400).json({ success: false, message: 'Missing Razorpay signature or payment ID' });
     } else {
-      // In local Sandbox / Test mode without live keys, allow built-in simulated checkout verification
+      // In local Sandbox / Staging Test mode without configured keys, allow simulated checkout verification
       isSignatureValid = true;
     }
 

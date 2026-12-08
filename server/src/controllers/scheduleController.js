@@ -229,7 +229,7 @@ const getSessions = async (req, res) => {
       orderBy: { scheduledStart: 'desc' }
     });
 
-    if (dbSessions && dbSessions.length > 0) {
+    if (dbSessions) {
       let filtered = dbSessions;
       if (role === 'STUDENT') {
         filtered = dbSessions.filter(s => s.student?.userId === id || s.studentId === id);
@@ -247,10 +247,10 @@ const getSessions = async (req, res) => {
         return {
           id: s.id,
           teacherId: s.teacher?.userId || s.teacherId,
-          teacherName: s.teacher?.user?.name || 'Mrs. Sunita Verma',
+          teacherName: s.teacher?.user?.name || 'Assigned Teacher',
           studentId: s.student?.userId || s.studentId,
-          studentName: s.student?.user?.name || 'Aryan Sharma',
-          grade: s.student?.grade?.name || 'Grade 10 (Board)',
+          studentName: s.student?.user?.name || 'Enrolled Student',
+          grade: s.student?.grade?.name || 'Standard Grade',
           subject: s.subject,
           topic: s.classLog?.topicsCovered || '1-on-1 Class Session',
           date: dateStr,

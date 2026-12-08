@@ -4,12 +4,14 @@
   "private": true,
   "description": "Tuition & 1-on-1 Class Management System",
   "scripts": {
-    "start": "npm run dev",
+    "start": "node server/src/index.js",
+    "start:prod": "node server/src/index.js",
     "dev": "concurrently \"npm run dev --prefix client\" \"npm run dev --prefix server\"",
     "dev:client": "npm run dev --prefix client",
     "dev:server": "npm run dev --prefix server",
     "install:all": "npm install && npm install --prefix client && npm install --prefix server",
     "build": "npm run build --prefix client",
+    "render:build": "npm run install:all && npx --prefix server prisma generate --schema server/prisma/schema.prisma && npm run build --prefix client",
     "test": "node tests/test-entire-workflow.js"
   },
   "devDependencies": {
