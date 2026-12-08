@@ -185,7 +185,7 @@ export default function HomePage() {
             </a>
             <Link
               to="/register"
-              className="px-3.5 py-2 rounded-xl text-xs font-bold border border-slate-200 text-slate-700 hover:bg-slate-100 transition-all hidden sm:inline-flex"
+              className="px-3 sm:px-3.5 py-2 rounded-xl text-xs font-bold border border-slate-200 text-slate-700 hover:bg-slate-100 transition-all inline-flex items-center"
             >
               Register
             </Link>
