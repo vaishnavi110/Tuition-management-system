@@ -3,6 +3,7 @@ import { useNavigate, Link } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { validateIdentifier, validatePassword } from '../utils/validation';
 import GoogleSignInSection from '../components/GoogleSignInSection';
+import InstallAppBanner from '../components/InstallAppBanner';
 import {
   GraduationCap,
   ShieldCheck,
@@ -88,7 +89,7 @@ export default function LoginPage() {
       </div>
 
       {/* Main Login Card */}
-      <div className="max-w-md mx-auto w-full px-4">
+      <div className="max-w-md mx-auto w-full px-4 space-y-4">
         <div className="bg-white rounded-3xl p-6 sm:p-10 border border-slate-200/80 shadow-xl shadow-slate-200/50">
           {/* Logo & Heading */}
           <div className="text-center mb-8">
@@ -235,6 +236,8 @@ export default function LoginPage() {
             </div>
           )}
         </div>
+
+        <InstallAppBanner variant="banner" />
       </div>
 
       {/* Footer */}
