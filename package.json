@@ -9,7 +9,7 @@
     "dev": "concurrently \"npm run dev --prefix client\" \"npm run dev --prefix server\"",
     "dev:client": "npm run dev --prefix client",
     "dev:server": "npm run dev --prefix server",
-    "install:all": "npm install && npm install --prefix client && npm install --prefix server",
+    "install:all": "npm install --include=dev && npm install --prefix client --include=dev && npm install --prefix server --include=dev",
     "build": "npm run build --prefix client",
     "render:build": "npm run install:all && npx --prefix server prisma generate --schema server/prisma/schema.prisma && npm run build --prefix client",
     "test": "node tests/test-entire-workflow.js"
