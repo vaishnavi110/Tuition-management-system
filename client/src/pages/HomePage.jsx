@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { Link } from 'react-router-dom';
+import InstallAppBanner from '../components/InstallAppBanner';
 import {
   GraduationCap,
   Users,
@@ -245,6 +246,11 @@ export default function HomePage() {
                 <BarChart3 className="w-4 h-4 text-indigo-600" />
                 <span>Explore Live Graphs</span>
               </a>
+            </div>
+
+            {/* PWA Install App Prompt */}
+            <div className="mt-7 max-w-2xl mx-auto">
+              <InstallAppBanner variant="banner" />
             </div>
 
             {/* Multi-Tab Interactive Hero Preview Window */}

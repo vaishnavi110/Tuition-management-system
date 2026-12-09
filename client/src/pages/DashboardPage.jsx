@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { useNavigate } from 'react-router-dom';
 import axios from 'axios';
+import InstallAppBanner from '../components/InstallAppBanner';
 import { 
   GraduationCap, 
   Calendar, 
@@ -911,6 +912,32 @@ export default function DashboardPage() {
       type: 'GENERIC',
       src: clean
     };
+  };
+
+  // Build Google Calendar event URL so Fathom Auto-Join can record mobile Meet classes
+  const buildGoogleCalendarUrl = (session) => {
+    const formatCalUtc = (d) => d.toISOString().replace(/[-:]/g, '').replace(/\.\d{3}Z$/, 'Z');
+    let datesParam = '';
+    try {
+      const startDt = new Date(`${session.date}T${session.startTime || '17:00'}:00`);
+      const endDt = new Date(`${session.date}T${session.endTime || '18:00'}:00`);
+      if (!isNaN(startDt.getTime()) && !isNaN(endDt.getTime())) {
+        datesParam = `${formatCalUtc(startDt)}/${formatCalUtc(endDt)}`;
+      }
+    } catch (_err) {}
+    const params = new URLSearchParams({
+      action: 'TEMPLATE',
+      text: `TuitionHub 1-on-1: ${session.subject || 'Class'}${session.studentName ? ` (${session.studentName})` : ''}`,
+      details: [
+        '1-on-1 Class via TuitionHub',
+        session.studentName ? `Student: ${session.studentName} (${session.grade || ''})` : '',
+        session.meetLink ? `Google Meet: ${session.meetLink}` : '',
+        'Tip: Enable Google Calendar Auto-Join in Fathom AI to record automatically when hosting from mobile.'
+      ].filter(Boolean).join('\n'),
+      location: session.meetLink || ''
+    });
+    if (datesParam) params.set('dates', datesParam);
+    return `https://calendar.google.com/calendar/render?${params.toString()}`;
   };
 
   // Schedule a new 1-on-1 session
@@ -1963,6 +1990,9 @@ export default function DashboardPage() {
             </div>
             <User className="w-3.5 h-3.5 text-slate-400 group-hover:text-indigo-600 transition-colors shrink-0" />
           </button>
+
+          {/* PWA Install App Button */}
+          <InstallAppBanner variant="sidebar" />
 
           {/* Sign Out Button */}
           <button
@@ -3484,7 +3514,17 @@ export default function DashboardPage() {
                       </div>
 
                       {s.status === 'SCHEDULED' ? (
-                        <div className="flex items-center gap-2">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <a
+                            href={buildGoogleCalendarUrl(s)}
+                            target="_blank"
+                            rel="noreferrer"
+                            title="Add to Google Calendar for Fathom Auto-Join"
+                            className="px-3 py-1.5 rounded-lg border border-indigo-200 bg-indigo-50 text-indigo-700 hover:bg-indigo-100 text-xs font-bold transition-colors inline-flex items-center gap-1.5"
+                          >
+                            <Calendar className="w-3.5 h-3.5" />
+                            <span>Add to Calendar</span>
+                          </a>
                           <button 
                             type="button"
                             onClick={() => handleCancelSession(s.id)}
