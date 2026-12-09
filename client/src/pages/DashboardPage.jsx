@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { useNavigate } from 'react-router-dom';
 import axios from 'axios';
@@ -66,6 +66,7 @@ export default function DashboardPage() {
   const [classLogs, setClassLogs] = useState([]);
   const [monthlyHours, setMonthlyHours] = useState(0);
   const [loading, setLoading] = useState(true);
+  const latestFetchRef = useRef(0);
 
   // Sidebar Navigation & Mobile Drawer State
   const [activeTab, setActiveTab] = useState(() => {
@@ -608,24 +609,57 @@ export default function DashboardPage() {
     fetchData(nextMonth, nextYear);
   };
 
-  // Fetch initial data (or refresh for a selected billing month/year)
+  // Fetch initial data once per authenticated user (skip redundant triggers from profile object updates)
   useEffect(() => {
-    if (user) {
+    if (user?.id) {
+      setLoading(true);
       fetchData(billingMonth, billingYear);
     }
-  }, [user]);
+  }, [user?.id, user?.role]);
 
   const fetchData = async (targetMonth = billingMonth, targetYear = billingYear) => {
+    const fetchId = ++latestFetchRef.current;
+    const currentRole = user?.role;
     setBillingError(null);
     try {
       const periodQuery = `month=${targetMonth}&year=${targetYear}`;
-      const [gradesRes, sessionsRes, attendanceRes, logsRes, homeworkRes] = await Promise.all([
+      const isStudent = currentRole === 'STUDENT';
+      const isTeacherOrAdmin = currentRole === 'TEACHER' || currentRole === 'ADMIN';
+      const isAdmin = currentRole === 'ADMIN';
+
+      const [
+        gradesRes,
+        sessionsRes,
+        attendanceRes,
+        logsRes,
+        homeworkRes,
+        myInvRes,
+        studentsRes,
+        adminUsersRes,
+        adminInvitesRes,
+        billingSumRes,
+        invoicesRes,
+        payrollRes
+      ] = await Promise.all([
         axios.get('/api/schedule/grades').catch(() => ({ data: { grades: [] } })),
         axios.get('/api/schedule/sessions').catch(() => ({ data: { sessions: [] } })),
         axios.get('/api/attendance/all').catch(() => ({ data: { attendance: {} } })),
         axios.get(`/api/logs/monthly-summary?${periodQuery}`).catch(() => ({ data: { summary: { totalBillableHours: 0, logs: [] } } })),
-        axios.get('/api/homework').catch(() => ({ data: { homeworks: [] } }))
+        axios.get('/api/homework').catch(() => ({ data: { homeworks: [] } })),
+        isStudent
+          ? axios.get(`/api/billing/my-invoice?${periodQuery}`).catch(() => ({ data: null }))
+          : Promise.resolve({ data: null }),
+        isTeacherOrAdmin
+          ? axios.get('/api/schedule/students').catch(() => ({ data: { students: [] } }))
+          : Promise.resolve({ data: { students: [] } }),
+        isAdmin ? axios.get('/api/admin/users').catch(() => ({ data: null })) : Promise.resolve({ data: null }),
+        isAdmin ? axios.get('/api/admin/invites').catch(() => ({ data: null })) : Promise.resolve({ data: null }),
+        isAdmin ? axios.get(`/api/billing/summary?${periodQuery}`).catch(() => ({ data: null })) : Promise.resolve({ data: null }),
+        isAdmin ? axios.get(`/api/billing/invoices?${periodQuery}`).catch(() => ({ data: null })) : Promise.resolve({ data: null }),
+        isAdmin ? axios.get(`/api/billing/payroll?${periodQuery}`).catch(() => ({ data: null })) : Promise.resolve({ data: null })
       ]);
+
+      if (fetchId !== latestFetchRef.current) return;
 
       setGrades(gradesRes.data?.grades || []);
       const loadedSessions = sessionsRes.data?.sessions || [];
@@ -651,95 +685,74 @@ export default function DashboardPage() {
 
       let studentFallback = Boolean(logsRes?.data?.isFallback);
 
-      // Hydrate Student's persistent monthly invoice & payment status
-      if (user?.role === 'STUDENT') {
-        try {
-          const myInvRes = await axios.get(`/api/billing/my-invoice?${periodQuery}`).catch(() => ({ data: null }));
-          if (myInvRes?.data?.isFallback) studentFallback = true;
-          const inv = myInvRes?.data?.invoice;
-          if (inv) {
-            setMyStudentInvoice(inv);
-            if (inv.status === 'PAID' && (inv.razorpayPaymentId || inv.totalAmount > 0)) {
-              setPaidRecord({
-                paymentId: inv.razorpayPaymentId || inv.invoiceNumber,
-                orderId: inv.razorpayOrderId || inv.id,
-                amount: inv.totalAmount,
-                method: inv.paymentMethod || 'Razorpay',
-                paidAt: inv.paidAt
-                  ? new Date(inv.paidAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })
-                  : 'Settled'
-              });
-            } else {
-              setPaidRecord(null);
-            }
+      if (isStudent) {
+        if (myInvRes?.data?.isFallback) studentFallback = true;
+        const inv = myInvRes?.data?.invoice;
+        if (inv) {
+          setMyStudentInvoice(inv);
+          if (inv.status === 'PAID' && (inv.razorpayPaymentId || inv.totalAmount > 0)) {
+            setPaidRecord({
+              paymentId: inv.razorpayPaymentId || inv.invoiceNumber,
+              orderId: inv.razorpayOrderId || inv.id,
+              amount: inv.totalAmount,
+              method: inv.paymentMethod || 'Razorpay',
+              paidAt: inv.paidAt
+                ? new Date(inv.paidAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })
+                : 'Settled'
+            });
           } else {
-            setMyStudentInvoice(null);
             setPaidRecord(null);
           }
-        } catch (e) {
-          console.warn('Student invoice fetch notice:', e);
+        } else {
+          setMyStudentInvoice(null);
+          setPaidRecord(null);
         }
       }
 
-      // Fetch enrolled students list for session scheduling (Teachers and Admins)
-      if (user?.role === 'TEACHER' || user?.role === 'ADMIN') {
-        try {
-          const studentsRes = await axios.get('/api/schedule/students').catch(() => ({ data: { students: [] } }));
-          const list = studentsRes.data?.students || [];
-          setEnrolledStudents(list);
-          if (list.length > 0) {
-            setSelectedStudentId(list[0].id);
-            setStudentName(list[0].name);
-          }
-        } catch (e) {
-          console.warn('Enrolled students fetch notice:', e);
+      if (isTeacherOrAdmin) {
+        const list = studentsRes.data?.students || [];
+        setEnrolledStudents(list);
+        if (list.length > 0) {
+          setSelectedStudentId(list[0].id);
+          setStudentName(list[0].name);
         }
       }
 
-      // Fetch full Academy Directory, Invitation Codes, and Billing Data if Admin
-      if (user?.role === 'ADMIN') {
-        try {
-          const [adminUsersRes, adminInvitesRes, billingSumRes, invoicesRes, payrollRes] = await Promise.all([
-            axios.get('/api/admin/users').catch(() => ({ data: null })),
-            axios.get('/api/admin/invites').catch(() => ({ data: null })),
-            axios.get(`/api/billing/summary?${periodQuery}`).catch(() => ({ data: null })),
-            axios.get(`/api/billing/invoices?${periodQuery}`).catch(() => ({ data: null })),
-            axios.get(`/api/billing/payroll?${periodQuery}`).catch(() => ({ data: null }))
-          ]);
-          if (adminUsersRes?.data?.success) {
-            setAdminDirectory(adminUsersRes.data);
-          }
-          if (adminInvitesRes?.data?.invites) {
-            setGeneratedInviteList(adminInvitesRes.data.invites);
-          }
-          if (billingSumRes?.data?.metrics) {
-            setBillingSummary(billingSumRes.data.metrics);
-          }
-          if (invoicesRes?.data?.invoices) {
-            setAdminInvoices(invoicesRes.data.invoices);
-          }
-          if (payrollRes?.data?.payroll) {
-            setAdminPayroll(payrollRes.data.payroll);
-          }
-          setBillingIsFallback(Boolean(
-            studentFallback ||
-            billingSumRes?.data?.isFallback ||
-            invoicesRes?.data?.isFallback ||
-            payrollRes?.data?.isFallback
-          ));
-        } catch (e) {
-          console.warn('Admin users/invites/billing directory fetch notice:', e);
+      if (isAdmin) {
+        if (adminUsersRes?.data?.success) {
+          setAdminDirectory(adminUsersRes.data);
         }
+        if (adminInvitesRes?.data?.invites) {
+          setGeneratedInviteList(adminInvitesRes.data.invites);
+        }
+        if (billingSumRes?.data?.metrics) {
+          setBillingSummary(billingSumRes.data.metrics);
+        }
+        if (invoicesRes?.data?.invoices) {
+          setAdminInvoices(invoicesRes.data.invoices);
+        }
+        if (payrollRes?.data?.payroll) {
+          setAdminPayroll(payrollRes.data.payroll);
+        }
+        setBillingIsFallback(Boolean(
+          studentFallback ||
+          billingSumRes?.data?.isFallback ||
+          invoicesRes?.data?.isFallback ||
+          payrollRes?.data?.isFallback
+        ));
       } else {
         setBillingIsFallback(studentFallback);
       }
     } catch (err) {
+      if (fetchId !== latestFetchRef.current) return;
       console.error('Failed to load verified billing data', err);
       setBillingError('Failed to load verified billing records from server. Please refresh or retry.');
       setMonthlyHours(0);
       setClassLogs([]);
     } finally {
-      setLoading(false);
+      if (fetchId === latestFetchRef.current) {
+        setLoading(false);
+      }
     }
   };
 
@@ -2072,6 +2085,52 @@ export default function DashboardPage() {
           </div>
         )}
 
+        {loading ? (
+          <div className="space-y-6 max-w-5xl mx-auto animate-pulse" aria-busy="true" aria-label="Loading dashboard data">
+            <div className="bg-white p-6 rounded-2xl border border-slate-200/80 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div className="space-y-2.5 flex-1">
+                <div className="h-7 w-56 bg-slate-200 rounded-lg" />
+                <div className="h-4 w-72 max-w-full bg-slate-100 rounded-md" />
+              </div>
+              <div className="flex items-center gap-2">
+                <div className="h-9 w-28 bg-slate-100 rounded-xl" />
+                <div className="h-9 w-28 bg-indigo-100/70 rounded-xl" />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+              {[0, 1, 2, 3].map((i) => (
+                <div key={i} className="bg-white p-5 rounded-2xl border border-slate-200/80 shadow-sm space-y-3">
+                  <div className="flex items-center justify-between">
+                    <div className="h-3.5 w-24 bg-slate-100 rounded" />
+                    <div className="w-8 h-8 rounded-xl bg-slate-100" />
+                  </div>
+                  <div className="h-7 w-20 bg-slate-200 rounded-lg" />
+                  <div className="h-3 w-28 bg-slate-100 rounded" />
+                </div>
+              ))}
+            </div>
+
+            <div className="bg-white p-6 rounded-2xl border border-slate-200/80 shadow-sm space-y-4">
+              <div className="flex items-center justify-between">
+                <div className="h-5 w-44 bg-slate-200 rounded-md" />
+                <div className="h-8 w-24 bg-slate-100 rounded-xl" />
+              </div>
+              <div className="space-y-3 pt-1">
+                {[0, 1, 2].map((i) => (
+                  <div key={i} className="p-4 rounded-xl border border-slate-100 bg-slate-50/60 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div className="space-y-2 flex-1">
+                      <div className="h-4 w-48 max-w-full bg-slate-200 rounded" />
+                      <div className="h-3 w-64 max-w-full bg-slate-100 rounded" />
+                    </div>
+                    <div className="h-9 w-28 bg-slate-200 rounded-xl shrink-0" />
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+        ) : (
+        <>
         {/* 👩‍🎓 1. STUDENT VIEW */}
         {role === 'STUDENT' && (
           <div className="space-y-6 max-w-5xl mx-auto animate-fadeIn">
@@ -5805,6 +5864,8 @@ export default function DashboardPage() {
             )}
 
           </div>
+        )}
+        </>
         )}
 
         {/* Footer */}

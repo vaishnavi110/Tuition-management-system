@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useEffect } from 'react';
+import React, { createContext, useContext, useState, useEffect, useRef } from 'react';
 import axios from 'axios';
 
 // Configure global Axios request interceptor to always attach current token
@@ -23,13 +23,20 @@ export const AuthProvider = ({ children }) => {
   });
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
+  const skipNextProfileFetchRef = useRef(false);
 
   // Set default auth header for axios
   useEffect(() => {
     if (token) {
       axios.defaults.headers.common['Authorization'] = `Bearer ${token}`;
+      if (skipNextProfileFetchRef.current) {
+        skipNextProfileFetchRef.current = false;
+        setLoading(false);
+        return;
+      }
       fetchUserProfile();
     } else {
+      skipNextProfileFetchRef.current = false;
       delete axios.defaults.headers.common['Authorization'];
       setUser(null);
       setLoading(false);
@@ -49,16 +56,22 @@ export const AuthProvider = ({ children }) => {
     }
   };
 
+  /** Store a freshly returned auth session and avoid a redundant /api/auth/me round-trip. */
+  const applyAuthSession = (receivedToken, receivedUser) => {
+    localStorage.setItem('tuition_token', receivedToken);
+    axios.defaults.headers.common['Authorization'] = `Bearer ${receivedToken}`;
+    skipNextProfileFetchRef.current = true;
+    setToken(receivedToken);
+    setUser(receivedUser);
+  };
+
   // Real registration
   const registerUser = async (formData) => {
     setError(null);
     try {
       const res = await axios.post('/api/auth/register', formData);
       const { token: receivedToken, user: receivedUser } = res.data;
-      localStorage.setItem('tuition_token', receivedToken);
-      axios.defaults.headers.common['Authorization'] = `Bearer ${receivedToken}`;
-      setToken(receivedToken);
-      setUser(receivedUser);
+      applyAuthSession(receivedToken, receivedUser);
       return receivedUser;
     } catch (err) {
       const message = err.response?.data?.error || 'Registration failed. Please try again.';
@@ -73,10 +86,7 @@ export const AuthProvider = ({ children }) => {
     try {
       const res = await axios.post('/api/auth/login', { emailOrPhone, password });
       const { token: receivedToken, user: receivedUser } = res.data;
-      localStorage.setItem('tuition_token', receivedToken);
-      axios.defaults.headers.common['Authorization'] = `Bearer ${receivedToken}`;
-      setToken(receivedToken);
-      setUser(receivedUser);
+      applyAuthSession(receivedToken, receivedUser);
       return receivedUser;
     } catch (err) {
       const message = err.response?.data?.error || 'Login failed. Please check your credentials.';
@@ -120,10 +130,7 @@ export const AuthProvider = ({ children }) => {
       const res = await axios.post('/api/auth/google', { credential });
       if (res.data?.status === 'LOGGED_IN') {
         const { token: receivedToken, user: receivedUser } = res.data;
-        localStorage.setItem('tuition_token', receivedToken);
-        axios.defaults.headers.common['Authorization'] = `Bearer ${receivedToken}`;
-        setToken(receivedToken);
-        setUser(receivedUser);
+        applyAuthSession(receivedToken, receivedUser);
       }
       return res.data;
     } catch (err) {
